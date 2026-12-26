@@ -14,6 +14,13 @@ let __napiLoadedBindingTarget = 'native';
 // this loader loaded from one that code outside it put in its place.
 let __napiRequiredNativeBinding = null;
 const loadErrors = [];
+const __napiStripBuildMetadata = (version) => {
+  if (typeof version !== 'string') {
+    return version;
+  }
+  const plusIndex = version.indexOf('+');
+  return plusIndex > 0 ? version.slice(0, plusIndex) : version;
+};
 
 const isMusl = () => {
   let musl = false;
@@ -95,16 +102,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-android-arm64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-android-arm64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-android-arm64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -118,16 +126,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-android-arm-eabi');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-android-arm-eabi/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-android-arm-eabi/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -153,16 +162,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-win32-x64-gnu');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-win32-x64-gnu/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-win32-x64-gnu/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -176,16 +186,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-win32-x64-msvc');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-win32-x64-msvc/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-win32-x64-msvc/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -200,16 +211,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-win32-ia32-msvc');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-win32-ia32-msvc/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-win32-ia32-msvc/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -223,16 +235,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-win32-arm64-msvc');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-win32-arm64-msvc/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-win32-arm64-msvc/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -249,16 +262,17 @@ function requireNative() {
     }
     try {
       const binding = require('@voidzero-dev/vite-plus-darwin-universal');
-      const bindingPackageVersion =
-        require('@voidzero-dev/vite-plus-darwin-universal/package.json').version;
       if (
-        bindingPackageVersion !== '1.6.0' &&
         process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
         process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
       ) {
-        throw new Error(
-          `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-        );
+        const bindingPackageVersion =
+          require('@voidzero-dev/vite-plus-darwin-universal/package.json').version;
+        if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+          throw new Error(
+            `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+          );
+        }
       }
       return binding;
     } catch (e) {
@@ -272,16 +286,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-darwin-x64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-darwin-x64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-darwin-x64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -295,16 +310,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-darwin-arm64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-darwin-arm64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-darwin-arm64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -322,16 +338,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-freebsd-x64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-freebsd-x64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-freebsd-x64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -345,16 +362,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-freebsd-arm64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-freebsd-arm64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-freebsd-arm64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -368,16 +386,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-freebsd-ppc64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-freebsd-ppc64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-freebsd-ppc64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -396,16 +415,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-x64-musl');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-x64-musl/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-x64-musl/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -419,16 +439,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-x64-gnu');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-x64-gnu/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-x64-gnu/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -444,16 +465,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-arm64-musl');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-arm64-musl/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-arm64-musl/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -467,16 +489,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-arm64-gnu');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-arm64-gnu/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-arm64-gnu/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -492,16 +515,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-arm-musleabihf');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-arm-musleabihf/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-arm-musleabihf/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -515,16 +539,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-arm-gnueabihf');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-arm-gnueabihf/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-arm-gnueabihf/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -540,16 +565,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-loong64-musl');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-loong64-musl/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-loong64-musl/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -563,16 +589,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-loong64-gnu');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-loong64-gnu/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-loong64-gnu/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -588,16 +615,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-riscv64-musl');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-riscv64-musl/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-riscv64-musl/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -611,16 +639,17 @@ function requireNative() {
         }
         try {
           const binding = require('@voidzero-dev/vite-plus-linux-riscv64-gnu');
-          const bindingPackageVersion =
-            require('@voidzero-dev/vite-plus-linux-riscv64-gnu/package.json').version;
           if (
-            bindingPackageVersion !== '1.6.0' &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
             process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
           ) {
-            throw new Error(
-              `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-            );
+            const bindingPackageVersion =
+              require('@voidzero-dev/vite-plus-linux-riscv64-gnu/package.json').version;
+            if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+              throw new Error(
+                `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              );
+            }
           }
           return binding;
         } catch (e) {
@@ -635,16 +664,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-linux-ppc64-gnu');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-linux-ppc64-gnu/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-linux-ppc64-gnu/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -658,16 +688,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-linux-s390x-gnu');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-linux-s390x-gnu/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-linux-s390x-gnu/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -685,16 +716,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-openharmony-arm64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-openharmony-arm64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-openharmony-arm64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -708,16 +740,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-openharmony-x64');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-openharmony-x64/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-openharmony-x64/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -731,16 +764,17 @@ function requireNative() {
       }
       try {
         const binding = require('@voidzero-dev/vite-plus-openharmony-arm');
-        const bindingPackageVersion =
-          require('@voidzero-dev/vite-plus-openharmony-arm/package.json').version;
         if (
-          bindingPackageVersion !== '1.6.0' &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK &&
           process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0'
         ) {
-          throw new Error(
-            `Native binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
-          );
+          const bindingPackageVersion =
+            require('@voidzero-dev/vite-plus-openharmony-arm/package.json').version;
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
+            throw new Error(
+              `Native binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+            );
+          }
         }
         return binding;
       } catch (e) {
@@ -886,9 +920,9 @@ if (!nativeBinding || forceWasi) {
         ) {
           const bindingPackageVersion =
             require('@voidzero-dev/vite-plus-wasm32-wasi/package.json').version;
-          if (bindingPackageVersion !== '1.6.0') {
+          if (__napiStripBuildMetadata(bindingPackageVersion) !== '1.12.0') {
             throw new Error(
-              `WASI binding package version mismatch, expected 1.6.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
+              `WASI binding package version mismatch, expected 1.12.0 but got ${bindingPackageVersion}. You can reinstall dependencies to fix this issue.`,
             );
           }
         }
@@ -1056,6 +1090,7 @@ module.exports.moduleRunnerTransform = nativeBinding.moduleRunnerTransform;
 module.exports.moduleRunnerTransformSync = nativeBinding.moduleRunnerTransformSync;
 module.exports.transform = nativeBinding.transform;
 module.exports.transformSync = nativeBinding.transformSync;
+module.exports.Watcher = nativeBinding.Watcher;
 module.exports.BindingBundleEndEventData = nativeBinding.BindingBundleEndEventData;
 module.exports.BindingBundleErrorEventData = nativeBinding.BindingBundleErrorEventData;
 module.exports.BindingBundler = nativeBinding.BindingBundler;
@@ -1079,7 +1114,6 @@ module.exports.BindingWatcher = nativeBinding.BindingWatcher;
 module.exports.BindingWatcherBundler = nativeBinding.BindingWatcherBundler;
 module.exports.BindingWatcherChangeData = nativeBinding.BindingWatcherChangeData;
 module.exports.BindingWatcherEvent = nativeBinding.BindingWatcherEvent;
-module.exports.ParallelJsPluginRegistry = nativeBinding.ParallelJsPluginRegistry;
 module.exports.TraceSubscriberGuard = nativeBinding.TraceSubscriberGuard;
 module.exports.TsconfigCache = nativeBinding.TsconfigCache;
 module.exports.BindingAttachDebugInfo = nativeBinding.BindingAttachDebugInfo;
@@ -1097,21 +1131,29 @@ module.exports.enhancedTransformSync = nativeBinding.enhancedTransformSync;
 module.exports.FilterTokenKind = nativeBinding.FilterTokenKind;
 module.exports.getNativeMemoryStats = nativeBinding.getNativeMemoryStats;
 module.exports.initTraceSubscriber = nativeBinding.initTraceSubscriber;
-module.exports.registerPlugins = nativeBinding.registerPlugins;
 module.exports.resetNativeMemoryStats = nativeBinding.resetNativeMemoryStats;
 module.exports.resolveTsconfig = nativeBinding.resolveTsconfig;
 module.exports.shutdownAsyncRuntime = nativeBinding.shutdownAsyncRuntime;
 module.exports.startAsyncRuntime = nativeBinding.startAsyncRuntime;
+module.exports.trackOutputExternalMemory = nativeBinding.trackOutputExternalMemory;
+module.exports.GitignoreMatcher = nativeBinding.GitignoreMatcher;
 module.exports.analyzeMigrationSource = nativeBinding.analyzeMigrationSource;
+module.exports.appendCreateTemplate = nativeBinding.appendCreateTemplate;
+module.exports.availablePackageManagers = nativeBinding.availablePackageManagers;
+module.exports.classifyNativePreviewPackConfig = nativeBinding.classifyNativePreviewPackConfig;
 module.exports.detectWorkspace = nativeBinding.detectWorkspace;
 module.exports.documentationUrl = nativeBinding.documentationUrl;
 module.exports.downloadPackageManager = nativeBinding.downloadPackageManager;
+module.exports.effectivePackageManagerVersion = nativeBinding.effectivePackageManagerVersion;
 module.exports.ensureBlockingStdio = nativeBinding.ensureBlockingStdio;
 module.exports.findMonorepoRoot = nativeBinding.findMonorepoRoot;
+module.exports.findRetainedOxcPackages = nativeBinding.findRetainedOxcPackages;
+module.exports.findRetainedVitestPackages = nativeBinding.findRetainedVitestPackages;
 module.exports.getPackageManagerOverride = nativeBinding.getPackageManagerOverride;
 module.exports.getVpDirs = nativeBinding.getVpDirs;
 module.exports.hasConfigKey = nativeBinding.hasConfigKey;
 module.exports.isDirectoryGitignored = nativeBinding.isDirectoryGitignored;
+module.exports.listShellCommands = nativeBinding.listShellCommands;
 module.exports.mergeJsonConfig = nativeBinding.mergeJsonConfig;
 module.exports.mergeTsdownConfig = nativeBinding.mergeTsdownConfig;
 module.exports.migrateTaskCacheConfig = nativeBinding.migrateTaskCacheConfig;
@@ -1121,17 +1163,23 @@ module.exports.parseHooksArgs = nativeBinding.parseHooksArgs;
 module.exports.parseLiteralCommands = nativeBinding.parseLiteralCommands;
 module.exports.parseMigrateArgs = nativeBinding.parseMigrateArgs;
 module.exports.parseStagedArgs = nativeBinding.parseStagedArgs;
+module.exports.readLiteralConfig = nativeBinding.readLiteralConfig;
+module.exports.readStaticLintConfig = nativeBinding.readStaticLintConfig;
 module.exports.removeConfigKey = nativeBinding.removeConfigKey;
 module.exports.resolveNpmAuthorization = nativeBinding.resolveNpmAuthorization;
 module.exports.resolveNpmRegistry = nativeBinding.resolveNpmRegistry;
 module.exports.rewriteEslint = nativeBinding.rewriteEslint;
 module.exports.rewriteImportsInDirectory = nativeBinding.rewriteImportsInDirectory;
+module.exports.rewriteNativePreviewPackConfigToTsc =
+  nativeBinding.rewriteNativePreviewPackConfigToTsc;
 module.exports.rewritePrettier = nativeBinding.rewritePrettier;
 module.exports.rewriteScripts = nativeBinding.rewriteScripts;
 module.exports.run = nativeBinding.run;
 module.exports.runCommand = nativeBinding.runCommand;
 module.exports.shouldPrintVitePlusHeader = nativeBinding.shouldPrintVitePlusHeader;
+module.exports.systemPackageManager = nativeBinding.systemPackageManager;
 module.exports.upsertJsonConfig = nativeBinding.upsertJsonConfig;
 module.exports.vitePlusHeader = nativeBinding.vitePlusHeader;
 module.exports.wrapLazyPlugins = nativeBinding.wrapLazyPlugins;
+module.exports.yarnMayDelegate = nativeBinding.yarnMayDelegate;
 module.exports.oxcNode = nativeBinding.oxcNode;

@@ -12,9 +12,9 @@ vp remove -g --dry-run typescript
 
 | 选项                    | 说明                                                       | 备注                                                                           |
 | ---------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `-D, --save-dev`       | Remove from devDependencies.                             |                                                                              |
-| `-O, --save-optional`  | Remove from optionalDependencies.                        |                                                                              |
-| `-P, --save-prod`      | Remove from dependencies.                                |                                                                              |
+| `-D, --save-dev` | 在 pnpm 上，针对 `devDependencies`。 | |
+| `-O, --save-optional` | 在 pnpm 上，针对 `optionalDependencies`。 | |
+| `-P, --save-prod` | 在 pnpm 上，针对 `dependencies`。 | |
 | `--filter <pattern>`   | Select workspaces by pattern.                            | Can be repeated.                                                             |
 | `-w, --workspace-root` | Remove from workspace root.                              |                                                                              |
 | `-r, --recursive`      | Remove recursively from all workspace packages.          |                                                                              |
@@ -33,9 +33,9 @@ vp remove -g --dry-run typescript
 
 | 选项                    | npm             | pnpm | 经典版 Yarn   | 现代版 Yarn  | Bun          | 备注                               |
 | ---------------------- | --------------- | ---- | ------------ | ----------- | ------------ | -------------------------------- |
-| `-D, --save-dev`       | 支持              | 支持 | 不支持        | 不支持       | 不支持        |                                  |
-| `-O, --save-optional`  | 支持              | 支持 | 不支持        | 不支持       | 不支持        |                                  |
-| `-P, --save-prod`      | 支持              | 支持 | 不支持        | 不支持       | 不支持        |                                  |
+| `-D, --save-dev` | 支持 | 支持 | 不支持 | 不支持 | 不支持 | npm 包含 `dependencies`。 |
+| `-O, --save-optional` | 支持 | 支持 | 不支持 | 不支持 | 不支持 | npm 包含 `dependencies`。 |
+| `-P, --save-prod` | 支持 | 支持 | 不支持 | 不支持 | 不支持 | npm 包含 `devDependencies`。 |
 | `--filter <pattern>`   | 7.14.0 或更高版本 | 支持 | 单一过滤条件  | 支持         | 1.4 或更高版本 |                                 |
 | `-w, --workspace-root` | 8.1.0 或更高版本  | 支持 | 不支持        | 不支持       | 不支持        |                                  |
 | `-r, --recursive`      | 8.1.0 或更高版本  | 支持 | 不支持        | 支持         | 不支持        | npm 会包含 workspace 根目录。    |

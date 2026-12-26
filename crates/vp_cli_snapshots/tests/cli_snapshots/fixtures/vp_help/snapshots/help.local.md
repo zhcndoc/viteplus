@@ -1,17 +1,17 @@
-# 帮助
+# help
 
-顶层帮助输出，每种风格各一个快照。对照矩阵确保两个命令界面保持一致。
+Top-level help output, one snapshot per flavor. The parity matrix keeps the two command surfaces honest.
 
 ## `vp help`
 
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-用法：vp <COMMAND>
+Usage: vp <COMMAND>
 
 Core Commands:
   create         Create a new project from a template
-  migrate        Migrate an existing project to Vite+
+  migrate        Migrate all tools to Vite+
   dev            Run the development server
   build          Build for production
   test           Run tests
@@ -28,10 +28,19 @@ Core Commands:
   staged         Run linters on staged files
   toolchain      Show Vite+ tool versions and relationships
 
-包管理器命令：
-  install    安装所有依赖；如果提供了包名，则添加这些包
+Migration:
+  Run `vp migrate --no-interactive` before installing vite-plus.
+  Use the same command to upgrade an existing Vite+ project.
+  For full setup after installation, run `vp migrate --full --no-interactive`.
+  Migration covers dependencies, scripts, Vite/Vitest, Oxlint/Oxfmt, and configs.
+  Manual migration guide: https://viteplus.dev/guide/migrate
 
-选项：
-  -C <DIR>    在 <DIR> 中运行 vp，就像 vp 从该目录启动，而不是当前工作目录
-  -h, --help  打印帮助信息
+Package Manager Commands:
+  install    Install all dependencies, or add packages if package names are provided
+
+Options:
+  -C <DIR>    Run as if vp was started in <DIR> instead of the current working directory
+  -h, --help  Print help
+
+Documentation: https://viteplus.dev/guide/
 ```

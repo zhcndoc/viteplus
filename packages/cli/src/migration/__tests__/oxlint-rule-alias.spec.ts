@@ -1,4 +1,6 @@
-import { type OxlintConfig } from 'oxlint';
+import os from 'node:os';
+
+import type { OxlintConfig } from 'oxlint';
 import { describe, expect, it } from 'vitest';
 
 import { sanitizeMigratedOxlintConfig } from '../migrator/eslint.ts';
@@ -10,6 +12,7 @@ describe('Oxlint rule aliases during migration', () => {
       rules: {
         '@typescript-eslint/no-explicit-any': 'error',
         '@typescript-eslint/eslint-plugin/no-explicit-any': 'warn',
+        '@typescript-eslint/no-unused-private-class-members': 'error',
         'typescript-eslint/no-non-null-assertion': 'error',
         'eslint-plugin-react/self-closing-comp': 'error',
         'react-hooks/exhaustive-deps': 'warn',
@@ -30,11 +33,12 @@ describe('Oxlint rule aliases during migration', () => {
       ],
     } as OxlintConfig;
 
-    sanitizeMigratedOxlintConfig(config, new Set());
+    sanitizeMigratedOxlintConfig(config, new Set(), os.tmpdir());
 
     expect(config.rules).toEqual({
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/eslint-plugin/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unused-private-class-members': 'error',
       'typescript-eslint/no-non-null-assertion': 'error',
       'eslint-plugin-react/self-closing-comp': 'error',
       'react-hooks/exhaustive-deps': 'warn',
@@ -59,7 +63,7 @@ describe('Oxlint rule aliases during migration', () => {
       },
     } as OxlintConfig;
 
-    sanitizeMigratedOxlintConfig(config, new Set([plugin]));
+    sanitizeMigratedOxlintConfig(config, new Set([plugin]), os.tmpdir());
 
     expect(config.rules).toEqual({ '@stylistic/eslint-plugin-ts/indent': 'error' });
   });

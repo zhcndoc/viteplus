@@ -107,7 +107,7 @@ vp dlx -p typescript -p @types/node -c 'tsc --init && node -e "console.log(123)"
 - bun: https://bun.sh/docs/pm/bunx
 
 | Vite+ 标志                   | pnpm               | npm                 | yarn@1      | yarn@2+          | bun                | 描述                   |
-| ---------------------------- | ------------------ | ------------------- | ----------- | ---------------- | ------------------ | ---------------------- |
+| ------------------------------- | ------------------ | ------------------- | ----------- | ---------------- | ------------------ | -------------------------- |
 | `vp dlx <pkg>`                | `pnpm dlx <pkg>`   | `npm exec <pkg>`    | `npx <pkg>` | `yarn dlx <pkg>` | `bun x <pkg>`      | 执行软件包二进制文件   |
 | `--package <name>`、`-p <name>` | `--package <name>` | `--package=<name>`  | 不适用      | `-p <name>`      | `--package <name>` | 指定要安装的软件包     |
 | `--shell-mode`、`-c`          | `-c`               | `-c`                | 不适用      | 不适用           | 不适用             | 在 shell 中执行         |
@@ -118,7 +118,7 @@ vp dlx -p typescript -p @types/node -c 'tsc --init && node -e "console.log(123)"
 - **yarn@1（Classic）**：没有原生的 `dlx` 命令。会回退到使用随 npm 一起提供的 `npx`。
 - **npm exec 与 npx**：`npx` 本质上是带有一些便利功能的 `npm exec --` 别名。为保持一致性，我们使用 `npm exec`。
 - **Shell 模式**：Yarn 2+ 不支持 shell 模式（`-c`），命令会打印警告并尝试继续执行。
-- **`--package` 标志的位置**：对于 pnpm，`--package` 位于 `dlx` 之前。对于 npm，`--package` 可以位于任意位置。对于 yarn，`-p` 位于 `dlx` 之后。
+- **标志位置**：对于 pnpm，`--package`、`-c` 和 `--silent` 放在 `dlx` 之前，因为 pnpm 10.14 之前的版本只从该位置读取选项。对于 npm，`--package` 可放在任意位置。对于 yarn，`-p` 放在 `dlx` 之后。
 - **自动确认提示**：对于 npm 和 npx（yarn@1 回退方案），会自动添加 `--yes`，以与无需确认的 pnpm 行为保持一致。
 - **bun**：使用 `bun x` 子命令（相比独立的 `bunx` 二进制文件，它具有更好的跨平台兼容性）。它支持 `--package`，但不支持 `--shell-mode` 或 `--silent` 标志。`--package` 标志必须位于软件包说明符之前。
 
@@ -190,22 +190,22 @@ use crate::package_manager::{
     PackageManager, PackageManagerType, ResolveCommandResult, format_path_env, run_command,
 };
 
-/// dlx 命令的选项
+/// Options for the dlx command
 pub struct DlxCommandOptions<'a> {
-    /// 要安装的附加包
+    /// Additional packages to install
     pub packages: &'a [String],
-    /// 要执行的包（第一个位置参数）
+    /// The package to execute (first positional arg)
     pub package_spec: &'a str,
-    /// 传递给被执行命令的参数
+    /// Arguments to pass to the executed command
     pub args: &'a [String],
-    /// 在 shell 模式下执行
+    /// Execute in shell mode
     pub shell_mode: bool,
-    /// 抑制输出
+    /// Suppress output
     pub silent: bool,
 }
 
 impl PackageManager {
-    /// 为检测到的包管理器解析 dlx 命令
+    /// Resolve the dlx command for the detected package manager
     #[must_use]
     pub fn resolve_dlx_command(&self, options: &DlxCommandOptions) -> ResolveCommandResult {
         let envs = HashMap::from([("PATH".to_string(), format_path_env(self.get_bin_prefix()))]);
@@ -215,7 +215,7 @@ impl PackageManager {
             PackageManagerType::Npm => self.resolve_npm_dlx(options, envs),
             PackageManagerType::Yarn => {
                 if self.version.starts_with("1.") {
-                    // Yarn 1.x 没有 dlx，因此回退到 npx
+                    // Yarn 1.x doesn't have dlx, fall back to npx
                     self.resolve_npx_fallback(options, envs)
                 } else {
                     self.resolve_yarn_dlx(options, envs)
@@ -231,28 +231,28 @@ impl PackageManager {
     ) -> ResolveCommandResult {
         let mut args = Vec::new();
 
-        // 在 dlx 前添加 --package 标志
+        // pnpm before 10.14 reads its options only before `dlx`
         for pkg in options.packages {
             args.push("--package".into());
             args.push(pkg.clone());
         }
 
-        args.push("dlx".into());
-
-        // 添加 shell 模式标志
+        // Add shell mode flag
         if options.shell_mode {
             args.push("-c".into());
         }
 
-        // 添加静默标志
+        // Add silent flag
         if options.silent {
             args.push("--silent".into());
         }
 
-        // 添加包规格
+        args.push("dlx".into());
+
+        // Add package spec
         args.push(options.package_spec.into());
 
-        // 添加命令参数
+        // Add command arguments
         args.extend(options.args.iter().cloned());
 
         ResolveCommandResult {
@@ -269,34 +269,34 @@ impl PackageManager {
     ) -> ResolveCommandResult {
         let mut args = vec!["exec".into()];
 
-        // 添加包标志
+        // Add package flags
         for pkg in options.packages {
             args.push(format!("--package={}", pkg));
         }
 
-        // 同时添加主包
+        // Add the main package as well
         if !options.packages.is_empty() || options.package_spec.contains('@') {
             args.push(format!("--package={}", options.package_spec));
         }
 
-        // 添加 shell 模式标志
+        // Add shell mode flag
         if options.shell_mode {
             args.push("-c".into());
         }
 
-        // 始终添加 --yes 以自动确认提示（与 pnpm 的行为保持一致）
+        // Always add --yes to auto-confirm prompts (align with pnpm behavior)
         args.push("--yes".into());
 
-        // 添加静默标志
+        // Add silent flag
         if options.silent {
             args.push("--loglevel".into());
             args.push("silent".into());
         }
 
-        // 添加分隔符和命令
+        // Add separator and command
         args.push("--".into());
 
-        // 对于 npm exec，需要从包规格中提取命令名称
+        // For npm exec, we need to extract the command name from package spec
         let command = if options.packages.is_empty() {
             extract_command_from_spec(options.package_spec)
         } else {
@@ -304,7 +304,7 @@ impl PackageManager {
         };
         args.push(command);
 
-        // 添加命令参数
+        // Add command arguments
         args.extend(options.args.iter().cloned());
 
         ResolveCommandResult {
@@ -321,26 +321,26 @@ impl PackageManager {
     ) -> ResolveCommandResult {
         let mut args = vec!["dlx".into()];
 
-        // 添加包标志
+        // Add package flags
         for pkg in options.packages {
             args.push("-p".into());
             args.push(pkg.clone());
         }
 
-        // 为静默模式添加 quiet 标志
+        // Add quiet flag for silent mode
         if options.silent {
             args.push("--quiet".into());
         }
 
-        // 警告不支持 shell 模式
+        // Warn about unsupported shell mode
         if options.shell_mode {
             eprintln!("Warning: yarn dlx does not support shell mode (-c)");
         }
 
-        // 添加包规格
+        // Add package spec
         args.push(options.package_spec.into());
 
-        // 添加命令参数
+        // Add command arguments
         args.extend(options.args.iter().cloned());
 
         ResolveCommandResult {
@@ -359,29 +359,29 @@ impl PackageManager {
 
         let mut args = Vec::new();
 
-        // 添加包标志
+        // Add package flags
         for pkg in options.packages {
             args.push("--package".into());
             args.push(pkg.clone());
         }
 
-        // 添加 shell 模式标志
+        // Add shell mode flag
         if options.shell_mode {
             args.push("-c".into());
         }
 
-        // 为静默模式添加 quiet 标志
+        // Add quiet flag for silent mode
         if options.silent {
             args.push("--quiet".into());
         }
 
-        // 始终添加 --yes 以自动确认提示（与 pnpm 的行为保持一致）
+        // Always add --yes to auto-confirm prompts (align with pnpm behavior)
         args.push("--yes".into());
 
-        // 添加包规格
+        // Add package spec
         args.push(options.package_spec.into());
 
-        // 添加命令参数
+        // Add command arguments
         args.extend(options.args.iter().cloned());
 
         ResolveCommandResult {
@@ -391,7 +391,7 @@ impl PackageManager {
         }
     }
 
-    /// 运行 dlx 命令
+    /// Run the dlx command
     pub async fn run_dlx_command(
         &self,
         options: &DlxCommandOptions<'_>,
@@ -408,12 +408,12 @@ impl PackageManager {
     }
 }
 
-/// 从包规格中提取命令名称
-/// 例如："create-vue@3.10.0" -> "create-vue"
+/// Extract command name from package spec
+/// e.g., "create-vue@3.10.0" -> "create-vue"
 fn extract_command_from_spec(spec: &str) -> String {
-    // 处理作用域包：@scope/pkg@version -> pkg
+    // Handle scoped packages: @scope/pkg@version -> pkg
     if spec.starts_with('@') {
-        // 查找第二个 @（版本分隔符），或使用整个字符串
+        // Find the second @ (version separator) or use the whole thing
         if let Some(slash_pos) = spec.find('/') {
             let after_slash = &spec[slash_pos + 1..];
             if let Some(at_pos) = after_slash.find('@') {
@@ -423,7 +423,7 @@ fn extract_command_from_spec(spec: &str) -> String {
         }
     }
 
-    // 非作用域包：pkg@version -> pkg
+    // Non-scoped: pkg@version -> pkg
     if let Some(at_pos) = spec.find('@') {
         return spec[..at_pos].to_string();
     }
@@ -658,7 +658,7 @@ Running: npm exec --package=yo --package=generator-webapp -- yo webapp
 ```bash
 $ vp dlx --package cowsay --package lolcatjs -c 'echo "Hello Vite+" | cowsay | lolcatjs'
 Detected package manager: pnpm@10.15.0
-Running: pnpm --package cowsay --package lolcatjs dlx -c 'echo "Hello Vite+" | cowsay | lolcatjs'
+Running: pnpm --package cowsay --package lolcatjs -c dlx 'echo "Hello Vite+" | cowsay | lolcatjs'
  _______________
 < Hello Vite+  >
  ---------------
@@ -891,7 +891,7 @@ $ vp dlx --help
 ## 包管理器兼容性
 
 | 功能             | pnpm    | npm     | yarn@1  | yarn@2+ | bun        | 备注                       |
-| ---------------- | ------- | ------- | ------- | ------- | ---------- | -------------------------- |
+| ----------------- | ------- | ------- | ------- | ------- | ---------- | ------------------------- |
 | 基本执行         | ✅ 完整 | ✅ 完整 | ⚠️ npx  | ✅ 完整 | ✅ `bun x` | yarn@1 使用 npx 回退       |
 | 版本指定符       | ✅ 完整 | ✅ 完整 | ⚠️ npx  | ✅ 完整 | ✅ 完整    |                            |
 | `--package` 标志 | ✅ 完整 | ✅ 完整 | ⚠️ npx  | ✅ 完整 | ✅ 完整    |                            |

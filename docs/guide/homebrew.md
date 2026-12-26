@@ -16,15 +16,27 @@ vp
 由于 formula 位于 Vite+ 仓库中，因此必须显式指定仓库 URL。
 如果你已在使用 Vite+，请按照[迁移步骤](#switch-an-existing-installation)操作。
 
+<a id="first-use"></a>
+
 ## 首次使用
 
-首次运行时，`vp` 会安装匹配的 CLI 依赖，并配置 shell 和工具管理偏好。此步骤需要访问 Node.js 下载源和你的 npm registry。
-即使你选择优先使用系统工具，设置过程仍使用该发行版固定的 Node.js 和 pnpm 版本。兼容的 [`VP_SETUP_NODE_VERSION`](/guide/global-cli#vp-setup-node-version) 可以覆盖安装时使用的运行时，但不会改变项目的 Node.js 版本选择。
-`vp` 会将依赖存储在 `<DATA>/cli-packages/<version>/<platform>`。
-`<DATA>` 来自 [Vite+ 目录配置](/guide/global-cli#installation-variables)。
+首次使用时，`vp` 通常会安装匹配的 CLI 依赖，并配置 Shell 和工具管理偏好。设置过程需要访问 npm 注册表，还可能需要下载 Node.js。`vp` 将依赖存放在 `<DATA>/cli-packages/<version>/<platform>` 中。`<DATA>` 来自 [Vite+ 目录配置](/guide/global-cli#installation-variables)。
 
-设置完成后，请打开新的终端，使 shim 能通过 `PATH` 使用。之后的调用会复用已完成的设置。
-使用 [`vp env on` 和 `vp env off`](/guide/env) 更改由 `vp` 管理的工具。
+如果 `PATH` 上已有 Node.js，可以在安装 CLI 依赖前选用它。
+
+```bash
+vp env off node
+vp --version
+vp --help
+```
+
+`vp env off node` 会在本地保存你的偏好。在系统优先模式下，`vp --version` 和 `vp -V` 会跳过设置，并报告系统 Node.js 版本或 `Not found`。运行 `vp --help` 则会开始安装依赖。
+
+`vp env on` 和 `vp env off` 会跳过管理方式提示。如果指定了某个工具，其他工具会保留已保存的设置。首次使用时，Vite+ 会为每个未显式设置偏好的工具检查 `PATH`，优先使用可用的系统工具，其余工具由 Vite+ 管理。
+
+设置过程中会运行发行版固定的 pnpm。在系统优先模式下，如果系统 Node.js 版本同时支持 CLI 和 pnpm，就会使用它，否则使用发行版固定的 Node.js。显式指定的 [`VP_SETUP_NODE_VERSION`](/guide/global-cli#vp-setup-node-version) 优先。
+
+设置完成后请打开新终端，使 shim 在 `PATH` 上可用。后续调用会复用已完成的设置。即使依赖安装失败，也可以通过 [`vp env on` 和 `vp env off`](/guide/env) 更改由 `vp` 管理的工具。
 
 ## 自定义 npm Registry
 

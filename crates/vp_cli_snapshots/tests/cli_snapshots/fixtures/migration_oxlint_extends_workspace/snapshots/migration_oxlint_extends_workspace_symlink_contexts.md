@@ -6,25 +6,7 @@
 ## `vpt rm packages/b/.oxlintrc.json`
 
 
-## `vpt write-file shared/lint.json '{"extends":["./base.json"],"options":{"typeAware":false,"typeCheck":false}}'`
-
-
-## `vpt write-file shared/base.json '{"rules":{"no-console":"off"}}'`
-
-
-## `vpt write-file packages/a/base.json '{"rules":{"no-console":"error"}}'`
-
-
-## `vpt write-file packages/b/base.json '{"rules":{"no-console":"warn"}}'`
-
-
-## `vpt write-file packages/a/index.js 'console.log("hello");'`
-
-
-## `vpt write-file packages/b/index.js 'console.log("hello");'`
-
-
-## `node create-config-links.mjs`
+## `node create-config-links.mjs .oxlintrc.json`
 
 
 ## `cd packages/a && vp lint --threads=1 -c .oxlintrc.json index.js`
@@ -69,13 +51,12 @@ Finished in <duration> on 1 file with <n> rules using <n> threads.
 VITE+ - The Unified Toolchain for the Web
 
 ▲ No package manager is declared in package.json; using pnpm for this migration without adding a pin. Run `vp env pin` to declare it explicitly.
-◆ ✔ Merged .oxlintrc.json into vite.config.mjs
 ● Formatting code...
 ● Code formatted
 ◇ Migrated . to Vite+ <version>
 • Node <version>  pnpm <version>
 ✓ Dependencies installed in <duration>
-• 2 config updates applied
+• 3 config updates applied
 ```
 
 ## `vpt print-file packages/a/vite.config.mjs`
@@ -90,10 +71,11 @@ export default {
       typeAware: false,
       typeCheck: false,
     },
-    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
+      "vite-plus/vitest-matcher-types": "error",
     },
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
   },
 };
 ```
@@ -110,10 +92,11 @@ export default {
       typeAware: false,
       typeCheck: false,
     },
-    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
     rules: {
       "vite-plus/prefer-vite-plus-imports": "error",
+      "vite-plus/vitest-matcher-types": "error",
     },
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
   },
 };
 ```

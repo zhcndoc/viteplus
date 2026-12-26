@@ -11,9 +11,9 @@
 自动数据跟踪分为两个层级：
 
 | 层级         | 适用范围                                     | 记录内容                                                                                                                           |
-| ------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| -------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 文件系统跟踪 | 所有启用缓存的任务                           | <ul><li>命令读取的文件</li><li>缺失文件探测</li><li>目录列表</li><li>写入的输出文件</li></ul>                                   |
-| 协作跟踪     | 报告缓存的工具（`vp build`、`vp test`）      | <ul><li>工具报告的环境变量</li><li>由工具管理、且不应作为输入或输出的路径，例如 `node_modules/.vite-temp`</li></ul> |
+| 协作式跟踪 | 报告缓存信息的工具（`vp build`、`vp pack`、`vp test`） | <ul><li>工具报告的环境变量</li><li>不应作为输入或输出的工具托管路径，例如 `node_modules/.vite-temp`</li></ul> |
 
 Vite Task 会对任何命令先启用文件系统跟踪。报告缓存的工具可以在运行时补充只有工具本身知道的信息。
 
@@ -39,6 +39,162 @@ export default defineConfig({
 
 文件系统追踪也会跟踪输出。如果你省略 [`cache.output`](/config/run#cache-output)，Vite Task 会在命令成功运行后归档其写入的文件，并在命中缓存时恢复这些文件。
 
+### 跳过未更改文件的生成器 {#generators-that-skip-unchanged-files}
+
+有些生成器会跳过已是最新的文件。如果填充缓存的那次运行跳过了某个生成文件，自动输出跟踪就不会将该文件放入缓存。之后若删除该文件，即使缓存命中，它也可能仍然缺失。
+
+在 `cache.output` 中保留 `{ auto: true }`，以归档生成器写入的文件。再为生成文件添加一个 glob 模式，让 Vite Task 也归档生成器跳过的匹配文件。如果生成器会检查先前的输出，请将它们从 `cache.input` 中排除，这样删除它们时缓存键也能保持不变。
+
+```ts [vite.config.ts]
+tasks: {
+  codegen: {
+    command: 'paraglide-js compile --project ./project.inlang --outdir ./src/paraglide',
+    cache: {
+      input: [{ auto: true }, '!src/paraglide/**'],
+      output: [{ auto: true }, 'src/paraglide/**'],
+    },
+  },
+}
+```
+
+### 可重建输入
+
+有些工具会读写同一个文件：
+
+- 启用 [`exports`](https://tsdown.dev/options/package-exports) 后，tsdown 会读取 `package.json` 并将生成的 `exports` 字段写回该文件。
+- 许多构建工具会先列出 `dist` 的内容，删除旧的构建产物，再写入新的产物。
+- 有自身缓存的工具会读取并写回缓存，例如 `tsc --incremental` 对 `tsconfig.tsbuildinfo` 的处理。
+
+本节介绍 Vite Task 如何处理任务既读取又写入的文件和文件夹。
+
+Vite Task 将这类文件和文件夹称为**可重建输入**。它们由任务本身生成，因此无须在任务运行前就存在。任务可以重建：
+
+- 它写入的文件，例如 `dist/index.mjs` 或由 tsdown 更新的 `package.json`。
+- 所有内容都由任务写入的文件夹，例如 `dist`。
+
+::: warning
+可重建输入假定只要输入不变，任务就不会反复更改输出。
+
+例如，每次运行都向文件追加数据的脚本就不满足这一假设，Vite Task 无法检测到这一点。Vite Task 会缓存脚本执行结束时的文件，所以下次运行会命中缓存并还原文件，不会追加任何内容。
+:::
+
+任务完成后，Vite Task 会根据任务结束时输入的状态计算指纹。下次运行时：
+
+- 可重建输入可以缺失，例如刚克隆项目后或手动删除后。此时仍能命中缓存，输入会随任务输出一起恢复。
+- 如果可重建文件存在，其内容必须与任务结束时一致。如果其他操作更改了该文件，就不会命中缓存。
+- 对于源文件等不可重建的输入，仍会进行严格检查。删除或编辑其中任何文件都会导致缓存未命中。
+
+#### 示例：重写源文件的任务
+
+```ts [vite.config.ts]
+tasks: {
+  build: {
+    // `--exports` makes tsdown write the generated `exports` field into package.json.
+    command: 'tsdown --exports',
+  },
+}
+```
+
+```
+my-lib/
+├── src/
+│   └── index.ts             # input: tsdown reads it
+└── package.json             # rebuildable: tsdown reads it, then writes "exports" into it
+```
+
+下次运行时，Vite Task 会将 `package.json` 与 tsdown 写入的文件比较，因此 tsdown 添加的 `exports` 字段不会导致缓存未命中：
+
+```bash
+$ vp run build               # first run: tsdown adds "exports" to package.json
+$ vp run build               # cache hit
+```
+
+自己编辑 `package.json` 仍会导致缓存未命中。这符合预期，因为 tsdown 需要根据你的更改重新运行：
+
+```bash
+$ vp pm pkg set version=1.1.0
+$ vp run build               # cache miss: 'package.json' modified
+```
+
+#### 示例：列出输出文件夹以便删除的任务
+
+```ts [vite.config.ts]
+tasks: {
+  build: {
+    // `--clean` deletes the old build in `dist` before tsdown writes a new one.
+    command: 'tsdown --clean',
+  },
+}
+```
+
+```
+my-lib/
+├── src/
+│   └── index.ts             # input
+├── package.json             # input
+└── dist/                    # rebuildable: the task wrote everything inside
+    └── index.mjs            # rebuildable: the task writes it
+```
+
+列出 `dist` 的内容会使它成为输入。由于 `dist` 内的所有内容都由该任务写入，整个文件夹都可重建：
+
+```bash
+$ vp run build               # first run: tsdown writes dist/
+$ rm -rf dist                # as on a fresh clone
+$ vp run build               # cache hit: dist/ is restored
+```
+
+即使任务会列出 `dist` 的内容来删除旧构建产物并写入新产物，你也无须在 `cache.input` 中加入 `'!dist/**'` 来将 `dist` 排除在任务输入之外。
+
+#### 示例：读写自身缓存的任务
+
+```ts [vite.config.ts]
+tasks: {
+  typecheck: {
+    command: 'tsc --incremental --noEmit',
+  },
+}
+```
+
+```
+my-app/
+├── src/
+│   └── main.ts              # input: tsc reads it
+├── tsconfig.json            # input: tsc reads it
+└── tsconfig.tsbuildinfo     # rebuildable: tsc reads its cache from it, then writes it back
+```
+
+Vite Task 会将 `tsconfig.tsbuildinfo` 与 tsc 写入的文件比较，因此 tsc 对它的更新不会导致缓存未命中。如果文件缺失（例如刚克隆项目后），命中缓存时会将其恢复：
+
+```bash
+$ vp run typecheck           # first run: tsc writes tsconfig.tsbuildinfo
+$ vp run typecheck           # cache hit
+$ rm tsconfig.tsbuildinfo    # as on a fresh clone
+$ vp run typecheck           # cache hit: tsconfig.tsbuildinfo is restored
+```
+
+#### 避免缓存原地修改文件的任务
+
+重写源文件的任务会使这些文件变得可重建。如果启用了缓存的 `vp fmt` 重写了 `src/utils` 中的每个文件，整个文件夹就会变得可重建：
+
+```
+src/
+└── utils/                   # rebuildable: vp fmt rewrote everything inside
+    ├── a.ts                 # rebuildable: vp fmt rewrote it
+    └── b.ts                 # rebuildable: vp fmt rewrote it
+```
+
+此时删除 `src/utils` 仍会命中缓存，并将该文件夹写回。
+
+请在启用缓存的代码检查和格式化任务中关闭自动修复：
+
+```ts [vite.config.ts]
+tasks: {
+  lint: 'vp lint', // instead of `vp lint --fix`
+  format: 'vp fmt --check', // instead of `vp fmt`
+}
+```
+
 ### 限制
 
 Vite Task 无法跟踪对环境变量的读取，并且它也并不总能判断哪些被追踪的路径是稳定输入、生成的输出，或者不应成为输入或输出的工具管理缓存路径。
@@ -47,7 +203,7 @@ Vite Task 无法跟踪对环境变量的读取，并且它也并不总能判断�
 
 当命令需要的环境变量应影响缓存时，请使用 [`cache.env`](/config/run#cache-env)；如果该值不应影响缓存，则使用 [`cache.untrackedEnv`](/config/run#cache-untrackedenv)。
 
-这些限制不适用于 `vp build`：Vite 会自动报告 [协作式追踪](#cooperative-tracking) 元数据，包括 `VITE_*`、`NODE_ENV`，以及不应成为输入或输出的 Vite 管理缓存路径。标准的 `vp build` 任务不需要手动设置 `input`、`output` 或 `env`。
+这些限制不适用于 `vp build`，Vite 会自动报告[协作式跟踪](#cooperative-tracking)元数据，包括 `VITE_*`、`NODE_ENV`，以及不应成为输入或输出的 Vite 托管缓存路径。标准的 `vp build` 任务无须手动设置 `input`、`output` 或 `env`。`vp pack` 会报告与其[环境变量前缀](/config/pack#environment-variables)匹配的变量。如果配置或插件从 `process.env` 读取变量，任务仍需通过 `env` 指定这些变量。
 
 ### 覆盖输入和输出 {#override-inputs-and-outputs}
 
@@ -135,7 +291,7 @@ export default defineConfig({
 
 手动配置会覆盖已报告的元数据。当项目存在 Vite 无法报告的行为时，请添加 `cache.input`、`cache.output`、`cache.env` 或 `cache.untrackedEnv`。
 
-Vite+ 目前支持 `vp build` 和 `vp test` 的协作式跟踪。`vp test` 会报告 Vitest 的磁盘缓存路径（`node_modules/.vitest-cache` 以及 Vite 缓存目录下的结果缓存），因此这些路径既不会使任务失效，也不会被恢复到任务中。未来它将把这一支持扩展到更多第一方工具。第三方工具可以使用 [`@voidzero-dev/vite-task-client`](https://npmx.dev/package/@voidzero-dev/vite-task-client) 报告缓存元数据。
+Vite+ 支持对 `vp build`、`vp pack` 和 `vp test` 进行协作式跟踪。`vp pack` 会报告与其[环境变量前缀](/config/pack#environment-variables)匹配的变量，默认前缀为 `VITE_PACK_*` 和 `TSDOWN_*`。`vp test` 会报告 Vitest 在磁盘上的缓存路径（`node_modules/.vitest-cache` 和 Vite 缓存目录下的结果缓存），使它们既不会导致任务缓存失效，也不会被恢复到任务中。未来会有更多第一方工具支持这一功能。第三方工具可通过 [`@voidzero-dev/vite-task-client`](https://npmx.dev/package/@voidzero-dev/vite-task-client) 报告缓存元数据。
 
 ## 何时添加手动配置
 
@@ -146,5 +302,6 @@ Vite+ 目前支持 `vp build` 和 `vp test` 的协作式跟踪。`vp test` 会�
 | 将输出目录从输入中排除                           | `input: [{ auto: true }, '!dist/**']`                                                           |
 | 将临时生成的文件从输入和输出跟踪中排除 | `input: [{ auto: true }, '!.tmp/config.mjs']`<br>`output: [{ auto: true }, '!.tmp/config.mjs']` |
 | 避免对某个任务进行自动文件跟踪                          | `input: ['src/**']`<br>`output: ['dist/**']`                                                    |
+| 恢复任务可能跳过的生成文件 | `output: [{ auto: true }, 'src/paraglide/**']` |
 | 跟踪并传递环境变量                                         | `env: ['NODE_ENV']`                                                                             |
 | 传递环境变量但不对其进行指纹识别                         | `untrackedEnv: ['GITHUB_ACTIONS']`                                                              |

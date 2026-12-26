@@ -70,8 +70,7 @@ Vite+ 固定了 `vp build`、`vp test` 和 `vp check` 使用的工具。项目�
 
 1. Vite+ 分发包，包括 `vite-plus` 和
    `@voidzero-dev/vite-plus-core`。
-2. Vite+ 调用或组合的面向用户的工具，包括 Vite、Rolldown、
-   Vitest、Oxlint、Oxfmt、oxlint-tsgolint、tsdown 和 Vite Task。
+2. 由 Vite+ 调用或组合的面向用户的工具，包括 Vite、Rolldown、Vitest、Oxlint、Oxfmt、tsrs、tsdown 和 Vite Task。
 3. 其版本会影响工具行为的捆绑或编译引擎。
    版本 1 包含 Oxc 和 Oxc Resolver。
 
@@ -142,12 +141,12 @@ vite-plus@0.2.4
 │   └── bundles tsdown@0.22.3
 ├── depends on vitest@4.1.10
 ├── depends on oxlint@1.72.0
-├── depends on oxlint-tsgolint@0.24.0
+├── depends on tsrs@7.1.0-beta.tsrs2
 ├── depends on oxfmt@0.57.0
 └── compiles vite-task (built 2026-08-06T09:30:00Z, revision <revision>)
 ```
 
-这些版本显示的是编写此 RFC 时的仓库状态，不属于命令契约。
+这些版本仅用于展示输出格式。它们不属于命令约定。tsrs 所在行标识默认后端。
 
 可读树可以重复共享节点，以显示两种关系。JSON 中每个节点 ID 只有一个条目。
 
@@ -188,9 +187,11 @@ vite-plus@0.2.4
 | 查询             | 节点                           |
 | ---------------- | ------------------------------ |
 | `vite-plus-core` | `@voidzero-dev/vite-plus-core` |
-| `tsgolint`       | `oxlint-tsgolint`              |
+| `tsrs-lint`      | `tsrs`                         |
 | `vite-task`      | Vite Task                      |
 | `oxc-resolver`   | Oxc Resolver                   |
+
+清单使用 `tsrs` 作为后端节点 ID 和包名。
 
 包名和工具名区分大小写。这与 npm 和 Cargo 名称一致。
 
@@ -285,7 +286,7 @@ hint: run `vp why rollup` to show project dependencies
 节点字段：
 
 | 字段       | 含义                                               |
-| ---------- | -------------------------------------------------- |
+| ---------- | --------------------------------------------------- |
 | `id`       | 边和筛选条件使用的稳定标识符                       |
 | `name`     | 规范包、工具或引擎名称                             |
 | `version`  | 可用时提供确切版本                                 |
@@ -336,7 +337,7 @@ packages/cli/dist/toolchain.d.ts
 构建过程从以下位置读取版本：
 
 | 组件类型                       | 来源                                                           |
-| ------------------------------ | -------------------------------------------------------------- |
+| ----------------------------- | ---------------------------------------------------------------- |
 | `vite-plus` 和 core 包         | 它们生成的 `package.json` 文件                                 |
 | 捆绑的 JS 工具                 | core 构建期间生成的 `bundledVersions`                         |
 | 受管理的 npm 工具              | 已解析的依赖 `package.json` 文件                               |
@@ -372,6 +373,10 @@ packages/cli/dist/toolchain.d.ts
 - Node.js。
 
 它从清单中读取工具行。使用 `vp toolchain` 选择工具并显示关系或引擎详细信息。
+
+本地和全局版本命令都会报告 `tsrs` 版本。`vite-plus/versions` 导出使用 `tsrs` 键。
+
+清单描述的是内置后端。通过 `OXLINT_TSGOLINT_PATH` 覆盖后端不会改变清单中的节点或版本导出。请参阅[后端设计](./check-command.md#type-aware-backend)。
 
 ## 与 `vp why` 的关系
 
@@ -432,14 +437,14 @@ Rust 的 `--version` 实现读取共享清单，不再使用硬编码的 `TOOL_S
 
 ### CLI 快照测试
 
-新增案例应放在 `crates/vite_cli_snapshots/tests/cli_snapshots/` 中：
+新用例应放在 `crates/vp_cli_snapshots/tests/cli_snapshots/fixtures/` 中：
 
 | 场景                             | 预期覆盖范围                                         |
-| -------------------------------- | ---------------------------------------------------- |
+| --------------------------------- | ---------------------------------------------------- |
 | 完整本地清单                     | 完整树和本地源                                       |
 | `vp toolchain vite`              | Core、Vite、Rolldown、Oxc 和 Oxc Resolver 链        |
 | 多个筛选条件                     | 分支的稳定并集                                       |
-| 别名筛选                         | `vite-plus-core`、`vite-task` 和 `tsgolint` 解析    |
+| 别名筛选器 | `vite-plus-core`、`vite-task` 和 `tsrs-lint` |
 | `--json`                         | 有效 JSON，不含标题、样式或尾随文本                 |
 | 无本地包                         | 全局源选择                                           |
 | 本地项目中的 `--global`          | 强制使用全局源                                       |

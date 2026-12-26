@@ -27,11 +27,27 @@ npm view vite-plus@<version> dependencies.vite
 
 将 `vite` 别名设为该值。在工作区中声明这些内容的所有位置进行更新，包括 overrides 或 catalogs，然后安装依赖项以刷新 lockfile。此外，还要[更新 Vitest 固定版本](#更新-vitest-固定版本)，使其与捆绑的版本一致。安装后，`vp toolchain vite-plus-core` 会显示相同的核心版本。
 
+<a id="dependency-bots"></a>
+
 ### 依赖机器人
 
-Dependabot 和 Renovate 会将 `vite-plus` 与 `vite` 别名视为两个版本不同的独立依赖。机器人可能只更新其中一个。此时 Vite+ 会在运行 Vite 命令前停止，并要求运行 `vp migrate`。合并机器人更新前，请检查 `vite` 别名是否与 `npm view vite-plus@<version> dependencies.vite` 的输出一致。如果不一致，请在机器人的分支上运行 `vp migrate`。迁移会固定匹配的别名、overrides 和 Vitest 版本。
+Dependabot 和 Renovate 将 `vite-plus` 和 `vite` 别名视为两个版本不同的独立依赖。机器人可能只更新其中一个。此时 Vite+ 会在运行 Vite 命令之前停止，并提示你运行 `vp migrate`。
+
+Renovate 可以将符合条件的 Vite+ 和 Vitest 更新合并到一个 PR 中。首次迁移时，`vp migrate` 会检查已有的 JSON、JSONC 或 JSON5 格式的 Renovate 配置。对于已使用 Vite+ 的项目，运行 `vp migrate --full` 可以再次检查。如果缺少 `group:vitePlus`，交互式运行会在将其添加到 `extends` 之前询问，默认选择 **Yes**。非交互式运行则会自动添加。编辑 `.json5` 文件时会保留已有注释、引号和格式。
+
+如果配置用一个字符串指定了单个预设，迁移会将其保留在新 `extends` 列表的首位。要手动启用分组，请在已有预设之后追加 [`group:vitePlus` 预设](https://docs.renovatebot.com/presets-group/#groupviteplus)。
+
+```json [renovate.json]
+{
+  "extends": ["config:recommended", "group:vitePlus"]
+}
+```
+
+Renovate 仍可能在 Vite+ 内置某个 Vitest 版本之前就建议更新到该版本。合并机器人的更新前，请确认 `vite` 别名与 `npm view vite-plus@<version> dependencies.vite` 的输出一致，且 [Vitest 固定版本](#updating-the-vitest-pin)与内置版本一致。如果任一版本不同，请在机器人的分支上运行 `vp migrate`。迁移会固定匹配的别名、覆盖项和 Vitest 版本。
 
 如果没有全局 CLI，请通过包管理器运行本页中的 `vp` 命令，例如 `pnpm exec vp toolchain vitest`。
+
+<a id="updating-the-vitest-pin"></a>
 
 ### 更新 Vitest 固定版本
 
@@ -54,6 +70,8 @@ vp toolchain vitest
 ::: details 为什么 pnpm overrides 使用 `@*`
 在 pnpm 中，受管理的键使用显式的 `@*` 范围（`vite@*`、`vitest@*`）。pnpm 会通过替换每个清单（包括导入器清单）中声明的 spec 来应用 override。裸键会匹配任何 spec，包括 `catalog:`。`@*` 范围会使 override 仅作用于传递依赖和 peer 声明使用的 semver 范围，同时保留 `catalog:` 引用不变。因此，`vp up` 不再将它们重写为具体版本。
 :::
+
+<a id="preview-builds"></a>
 
 ## 预览版本
 

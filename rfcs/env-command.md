@@ -36,91 +36,87 @@ The JSON contracts for `current`, `list`, and `list-remote` are intentionally br
 
 ### 提议的解决方案
 
-采用基于 shim 的方案，其中：
+[`VpDirs`](./directory-layout.md#category-mapping) 负责解析本 RFC 中使用的目录。配置 shell 时，请使用 `vp env setup` 打印的路径。
 
-- `VP_HOME/bin/` directory is added to PATH (system-level for IDE reliability)
-- Shims (`node`, `npm`, `npx`) are symlinks to the `vp` binary (Unix) or trampoline `.exe` files (Windows)
-- The `vp` CLI itself is also in `VP_HOME/bin/`, so users only need one PATH entry
-- The binary detects invocation via `argv[0]` and dispatches accordingly
-- Version resolution and installation leverage existing `vp_js_runtime` infrastructure
+- shell 配置会将 `<BIN>` 放在 `PATH` 开头，并在末尾追加 `<DATA>/fallback-bin`。
+- `<BIN>` 包含 `vp` 启动器和托管模式的 shim。系统优先模式的 shim 位于后备目录，以便优先使用系统工具。
+- Unix 使用符号链接，Windows 使用跳板可执行文件，将调用分派给 `vp`。
+- CLI 通过 `vp_js_runtime` 解析并安装 Node.js。
 
 ## 命令用法
 
 ### 设置命令
 
 ```bash
-# 初始设置 - 创建 shims 并显示 PATH 配置说明
+# Initial setup - creates shims and shows PATH configuration instructions
 vp env setup
 
-# 强制刷新 shims（在 vp 二进制升级后）
+# Force refresh shims (after vp binary upgrade)
 vp env setup --refresh
 
-# 设置全局默认 Node.js 版本（当不存在项目版本文件时使用）
+# Set the global default Node.js version (used when no project version file exists)
 vp env default 20.18.0
-vp env default lts        # 使用最新的 LTS 版本
-vp env default latest     # 使用最新版本（不推荐用于稳定性）
+vp env default lts        # Use latest LTS version
+vp env default latest     # Use latest version (not recommended for stability)
 
-# 显示当前默认版本
+# Show current default version
 vp env default
 
-# 控制 shim 模式
-vp env on             # 启用托管模式（shims 始终使用 vite-plus 的 Node.js）
-vp env off            # 启用系统优先模式（shims 优先使用系统 Node.js）
-
-# PowerShell 会话设置：对 `vp env setup` 生成的脚本进行 dot-source
-. "$env:USERPROFILE\.vite-plus\env.ps1"
+# Control shim mode
+vp env on             # Enable managed mode (shims always use vite-plus Node.js)
+vp env off            # Enable system-first mode (shims prefer system Node.js)
 ```
 
 ### 诊断命令
 
 ```bash
-# 全面的系统诊断
+# Comprehensive system diagnostics
 vp env doctor
 
-# 显示在当前目录下将会执行哪个 node 二进制
+# Show which node binary would be executed in current directory
 vp env which node
 vp env which npm
 vp env which pnpm
 
-# 以 JSON 输出当前环境信息
-vp env --current --json
-# 输出包含 Node.js 解析结果；当 package.json#packageManager 存在时，还包含包管理器解析结果。
+# Output current environment info as JSON
+vp env current --json
+# Output includes Node.js and the selected package manager, if any.
 
-# 为当前会话输出 shell 片段（特殊环境的回退方案）
+# Print shell snippet for current session (fallback for special environments)
 vp env --print
 ```
 
 ### 版本管理命令
 
 ```bash
-# 在当前目录固定一个特定版本（创建 .node-version）
+# Pin a specific version in current directory (creates .node-version)
 vp env pin 20.18.0
 
-# 使用版本别名固定（解析为精确版本）
-vp env pin lts        # 解析并固定当前 LTS（例如 22.13.0）
-vp env pin latest     # 解析并固定最新版本
+# Pin using version aliases (resolved to exact version)
+vp env pin lts        # Resolves and pins current LTS (e.g., 22.13.0)
+vp env pin latest     # Resolves and pins latest version
 
-# 使用 semver 范围固定
+# Pin using semver ranges
 vp env pin "^20.0.0"
 
-# 显示当前固定版本
+# Show current pinned version
 vp env pin
 
-# 移除固定（删除 .node-version 文件）
+# Remove pin (delete .node-version file)
 vp env pin --unpin
-vp env unpin          # 另一种语法
+vp env unpin          # Alternative syntax
 
-# 跳过预下载固定版本
+# Skip pre-downloading the pinned version
 vp env pin 20.18.0 --no-install
 
-# 列出本地已安装的 Node.js 版本
+# List installed Node.js and package-manager versions
 vp env list
-vp env ls             # 别名
+vp env ls             # Alias
 
-# 列出注册表中可用的 Node.js 版本
+# List Node.js and package-manager versions from their registries
 vp env list-remote
-vp env list-remote --lts     # 仅显示 LTS 版本
-vp env list-remote 20        # 显示匹配模式的版本
+vp env list-remote --lts     # Show only LTS versions
+vp env list-remote 20        # Show versions matching pattern
 ```
 
 ### 会话版本覆盖
@@ -139,19 +135,21 @@ vp env use --silent-if-unchanged  # 如果版本已激活则抑制输出
 
 **其工作方式：**
 
-1. `~/.vite-plus/env` 包含一个 `vp()` shell 函数，用于拦截 `vp env use` 调用
+1. `<CONFIG>/env` 包含一个 `vp()` shell 函数，用于拦截 `vp env use` 调用
 2. 该包装器在调用 `command vp env use ...` 之前设置 `VP_ENV_USE_EVAL_ENABLE=1`
 3. 当该环境变量存在（包装器激活）时，`vp env use` 会将 shell 命令输出到 stdout 供 eval 使用
-4. 当在 CI 中该环境变量不存在时，`vp env use` 会改为写入会话文件（`~/.vite-plus/.session-node-version`）
+4. 在 CI 中缺少该环境变量时，`vp env use` 会改为写入会话文件（`<STATE>/.session-node-version`）
 5. shims 的分发会在解析链中先检查 `VP_NODE_VERSION` 环境变量，然后再检查会话文件
 
-在 Windows 交互式 shell 中，`vp env use` 需要将 PowerShell 设置脚本（`~/.vite-plus/env.ps1`，由 `vp env setup` 写入）在当前 shell 中进行 dot-source，这样所选版本才能保持会话作用域：
+在 PowerShell 中，使用点源运算符加载 `<CONFIG>/env.ps1`，使所选版本在当前 shell 中生效。对于 Windows 默认的分离式布局，请使用以下命令。
 
 ```powershell
-. "$env:USERPROFILE\.vite-plus\env.ps1"
+. "$env:APPDATA\vite-plus\env.ps1"
 ```
 
-将该行添加到 PowerShell `$PROFILE` 末尾，以便在新的 shell 中自动生效：
+对于自定义安装或现有的单根目录安装，请使用 `vp env setup` 给出的脚本路径。
+
+将对应的命令添加到 PowerShell `$PROFILE` 末尾，让它在新 shell 中自动生效：
 
 ```powershell
 if (-not (Test-Path $PROFILE)) { New-Item $PROFILE -Force }
@@ -160,7 +158,7 @@ Invoke-Item $PROFILE
 
 **自动会话文件（用于 CI）：**
 
-当 `vp env use` 检测到 CI 环境且 shell eval 包装器未激活（即未设置 `VP_ENV_USE_EVAL_ENABLE`）时，它会自动将解析后的版本写入 `~/.vite-plus/.session-node-version`。shims 会直接从磁盘读取该文件，因此 CI 任务可以在无需 shell 设置的情况下继续使用 `vp env use`。当该环境变量被设置时，它仍然具有优先级，因此 shell 包装器的体验保持不变。
+当 `vp env use` 检测到 CI 环境且未启用 shell eval 包装器（即未设置 `VP_ENV_USE_EVAL_ENABLE`）时，会自动将解析出的版本写入 `<STATE>/.session-node-version`。shim 直接从磁盘读取该文件，因此 CI 作业无需配置 shell 即可继续使用 `vp env use`。如果设置了环境变量，仍优先使用它，因此 shell 包装器的使用体验保持不变。
 
 ```bash
 # GitHub Actions 示例（没有 shell 包装器，会自动写入会话文件）
@@ -180,10 +178,10 @@ Invoke-Item $PROFILE
 
 **shell 函数包装器** 包含在 `vp env setup` 创建的 env 文件中：
 
-- `~/.vite-plus/env`（POSIX - bash/zsh）：`vp()` 函数
-- `~/.vite-plus/env.fish`（fish）：`function vp`
-- `~/.vite-plus/env.ps1`（PowerShell）：`function vp`
-- `~/.vite-plus/bin/vp-use.cmd`（cmd.exe）：由于 cmd.exe 没有 shell 函数，因此使用专用包装器
+- `<CONFIG>/env`（POSIX - bash/zsh）：`vp()` 函数
+- `<CONFIG>/env.fish`（fish）：`function vp`
+- `<CONFIG>/env.ps1`（PowerShell）：`function vp`
+- `<BIN>/vp-use.cmd`（cmd.exe）：由于 cmd.exe 缺少 shell 函数，因此使用专用包装器
 
 ### Node.js 版本管理
 
@@ -200,7 +198,7 @@ vp env uninstall 20.18.0
 vp env clean
 ```
 
-`vp env clean` removes all locally installed Node.js runtimes except the current resolved version and the configured default version. It also removes all downloaded Vite+ package-manager installs under `~/.vite-plus/package_manager`.
+`vp env clean` 会保留 Node.js 和各包管理器的当前版本及配置的默认版本，并删除所有未使用版本的缓存副本。详情请参阅[清理命令](#clean-command)。
 
 ### 全局包命令
 
@@ -259,198 +257,25 @@ argv[0] = "npm"       → Shim mode: resolve version, exec npm
 argv[0] = "npx"       → Shim mode: resolve version, exec npx
 ```
 
-### 架构图
+### shim 的分派和存储
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           PATH 配置                                         │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  用户的 PATH（设置后）：                                                    │
-│                                                                             │
-│    PATH="~/.vite-plus/bin:/usr/local/bin:/usr/bin:..."                      │
-│           ▲                                                                 │
-│           │                                                                 │
-│           └── PATH 中的第一项 = shims 拦截 node/npm/npx 命令               │
-│                                                                             │
-│  当用户运行 `node` 时：                                                     │
-│                                                                             │
-│    $ node app.js                                                            │
-│        │                                                                    │
-│        ▼                                                                    │
-│    Shell 从左到右搜索 PATH：                                                │
-│        1. ~/.vite-plus/bin/node  ✓ 找到！(shim)                            │
-│        2. /usr/local/bin/node    (跳过)                                     │
-│        3. /usr/bin/node          (跳过)                                     │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
+例如，当 shell 在托管模式下运行 `node app.js` 时，在 Unix 上会找到 `<BIN>/node`，在 Windows 上会找到 `<BIN>/node.exe`。shim 将调用分派给 `vp`，由它[解析 Node.js 版本](#version-resolution-priority)，确保已安装运行时，并将 `app.js` 传给选中的二进制文件来运行它。
 
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           SHIM 分发流程                                     │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  用户运行：  $ node app.js                                                  │
-│                  │                                                          │
-│                  ▼                                                          │
-│  ┌──────────────────────────────┐                                           │
-│  │  ~/.vite-plus/bin/node       │  ◄── 指向 vp 二进制的符号链接（通过 PATH）│
-│  │  (shim 拦截命令)             │                                           │
-│  └──────────────┬───────────────┘                                           │
-│                 │                                                           │
-│                 ▼                                                           │
-│  ┌──────────────────────────────┐                                           │
-│  │  argv[0] 检测                │                                           │
-│  │  "node" → shim 模式         │                                           │
-│  └──────────────┬───────────────┘                                           │
-│                 │                                                           │
-│                 ▼                                                           │
-│  ┌──────────────────────────────┐     ┌───────────────────────────────┐     │
-│  │  版本解析                    │────▶│  优先级顺序：                  │     │
-│  │  (向上遍历目录树)            │     │  0. VP_NODE_VERSION           │     │
-│  └──────────────┬───────────────┘     │  1. .session-node-version     │     │
-│                 │                     │  从 cwd 向上遍历到根目录：     │     │
-│                 │                     │    2. .node-version            │     │
-│                 │                     │    3. package.json#devEngines  │     │
-│                 │                     │    4. package.json#engines     │     │
-│                 │                     │    5. .nvmrc                   │     │
-│                 ▼                     │  6. 用户默认值（配置）         │     │
-│  ┌──────────────────────────────┐     │  7. 最新 LTS                  │     │
-│  │  确保已安装 Node.js          │     └───────────────────────────────┘     │
-│  │  （必要时下载）              │                                           │
-│  └──────────────┬───────────────┘                                           │
-│                 │                                                           │
-│                 ▼                                                           │
-│  ┌──────────────────────────────┐                                           │
-│  │  execve() 真实 node 二进制   │                                           │
-│  │  ~/.vite-plus/.../node       │                                           │
-│  └──────────────────────────────┘                                           │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         目录结构                                           │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  ~/.vite-plus/                        (VP_HOME)                      │
-│  ├── bin/                                                                   │
-│  │   ├── vp   ──────────────────────  指向 ../current/bin/vp 的符号链接    │
-│  │   ├── node ──────────────────────┐                                       │
-│  │   ├── npm  ──────────────────────┼──▶ Symlinks to ../current/bin/vp      │
-│  │   └── npx  ──────────────────────┘                                       │
-│  ├── current/bin/vp                   The actual vp CLI binary              │
-│  ├── js_runtime/node/                 Node.js installations                 │
-│  │   ├── 20.18.0/bin/node             Installed Node.js versions            │
-│  │   ├── 22.13.0/bin/node                                                   │
-│  │   └── ...                                                                │
-│  ├── .session-node-version              会话覆盖（由 vp env use 写入）     │
-│  └── config.json                      用户设置（默认版本等）                │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                      版本解析（walk_up=true）                               │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                             │
-│  /home/user/projects/app/src/         ◄── 当前目录                          │
-│           │                                                                 │
-│           ▼                                                                 │
-│  ┌─────────────────────────────────────────────────────────────────┐        │
-│  │ 检查 /home/user/projects/app/src/                              │        │
-│  │   ├── .node-version?     ✗ 未找到                              │        │
-│  │   └── package.json?      ✗ 未找到                              │        │
-│  └─────────────────────────────────────────────────────────────────┘        │
-│           │ 向上遍历                                                         │
-│           ▼                                                                 │
-│  ┌─────────────────────────────────────────────────────────────────┐        │
-│  │ 检查 /home/user/projects/app/                                  │        │
-│  │   ├── .node-version?     ✗ 未找到                              │        │
-│  │   └── package.json?      ✓ 找到！engines.node = "^20.0.0"      │        │
-│  └─────────────────────────────────────────────────────────────────┘        │
-│           │                                                                 │
-│           ▼                                                                 │
-│  返回：version="^20.0.0", source="engines.node",                         │
-│        project_root="/home/user/projects/app"                             │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-### VP_HOME 目录布局
-
-```
-VP_HOME/                              # 默认：~/.vite-plus
-├── bin/
-│   ├── vp -> ../current/bin/vp       # Symlink to current vp binary (Unix)
-│   ├── node -> ../current/bin/vp     # Symlink to vp binary (Unix)
-│   ├── npm -> ../current/bin/vp      # Symlink to vp binary (Unix)
-│   ├── npx -> ../current/bin/vp      # Symlink to vp binary (Unix)
-│   ├── tsc -> ../current/bin/vp      # Symlink for global package (Unix)
-│   ├── vp.exe                        # Trampoline forwarding to current\bin\vp.exe (Windows)
-│   ├── node.exe                      # Trampoline shim for node (Windows)
-│   ├── npm.exe                       # Trampoline shim for npm (Windows)
-│   ├── npx.exe                       # Trampoline shim for npx (Windows)
-│   └── tsc.exe                       # Trampoline shim for global package (Windows)
-├── current/
-│   └── bin/
-│       ├── vp                        # 实际的 vp CLI 二进制（Unix）
-│       └── vp.exe                    # 实际的 vp CLI 二进制（Windows）
-├── js_runtime/
-│   └── node/
-│       ├── 20.18.0/                  # 已安装的 Node 版本
-│       │   └── bin/
-│       │       ├── node
-│       │       ├── npm
-│       │       └── npx
-│       └── 22.13.0/
-├── packages/                         # 全局包
-│   ├── typescript/
-│   │   └── lib/
-│   │       └── node_modules/
-│   │           └── typescript/
-│   │               └── bin/
-│   ├── typescript.json               # 包元数据
-│   ├── eslint/
-│   └── eslint.json
-├── bins/                             # 每个二进制的配置文件（跟踪所有权）
-│   ├── tsc.json                      # { "package": "typescript", ... }
-│   ├── tsserver.json
-│   └── eslint.json
-├── shared/                           # NODE_PATH 符号链接
-│   ├── typescript -> ../packages/typescript/lib/node_modules/typescript
-│   └── eslint -> ../packages/eslint/lib/node_modules/eslint
-├── cache/
-│   └── resolve_cache.json            # 版本解析的 LRU 缓存
-├── tmp/                              # 安装的暂存目录
-│   └── packages/
-├── .session-node-version             # 会话覆盖（由 `vp env use` 写入）
-└── config.json                       # 用户配置（默认版本等）
-```
-
-**关键目录：**
-
-| Directory          | Purpose                                                            |
-| ------------------ | ------------------------------------------------------------------ |
-| `bin/`             | vp symlink and all shims (node, npm, npx, global package binaries) |
-| `current/bin/`     | The actual vp CLI binary (bin/ shims point here)                   |
-| `js_runtime/node/` | Installed Node.js versions                                         |
-| `packages/`        | Installed global packages with metadata                            |
-| `bins/`            | Per-binary config files (tracks which package owns each binary)    |
-| `shared/`          | NODE_PATH symlinks for package require() resolution                |
-| `tmp/`             | Staging area for atomic installations                              |
-| `cache/`           | Resolution cache                                                   |
+[目录布局](./directory-layout.md#resolution-chain)同时支持分离式安装和单根目录安装。将 `VP_HOME` 设为绝对路径可选择单根目录。已有 `~/.vite-plus/current` 的安装也会保留单根目录。仅存在 `~/.vite-plus` 并不足以判定布局。
 
 ### config.json 格式
 
 ```json
-// ~/.vite-plus/config.json
+// <CONFIG>/config.json
 
 {
-  // 当未找到项目版本文件时使用的默认 Node.js 版本
-  // 通过以下命令设置：vp env default <version>
+  // Default Node.js version when no project version file is found
+  // Set via: vp env default <version>
   "defaultNodeVersion": "20.18.0",
 
-  // 也可以使用别名：
-  // "defaultNodeVersion": "lts"     // 始终使用最新 LTS
-  // "defaultNodeVersion": "latest"  // 始终使用最新版本（不推荐）
+  // Alternatively, use aliases:
+  // "defaultNodeVersion": "lts"     // Always use latest LTS
+  // "defaultNodeVersion": "latest"  // Always use latest (not recommended)
 
   // Node.js mode: controls how all vp commands and shims resolve Node.js
   // Set via: vp env on (managed) or vp env off (system_first)
@@ -474,7 +299,7 @@ VP_HOME/                              # 默认：~/.vite-plus
 vite-plus 支持以下版本规范格式，兼容 nvm、fnm 和 actions/setup-node：
 
 | 格式                 | 示例                              | 解析方式                       | 缓存过期时间       |
-| -------------------- | --------------------------------- | ------------------------------ | ------------------ |
+| ------------------- | --------------------------------- | ------------------------------ | ------------------- |
 | **精确版本**         | `20.18.0`, `v20.18.0`             | 直接使用                       | 基于 mtime        |
 | **部分版本**         | `20`, `20.18`                     | 取最高匹配（优先 LTS）         | 基于时间（1 小时） |
 | **Semver 范围**      | `^20.0.0`, `~20.18.0`, `>=20 <22` | 取最高匹配（优先 LTS）         | 基于时间（1 小时） |
@@ -483,6 +308,8 @@ vite-plus 支持以下版本规范格式，兼容 nvm、fnm 和 actions/setup-no
 | **LTS 偏移**          | `lts/-1`, `lts/-2`                | 第 n 高的 LTS 线              | 基于时间（1 小时） |
 | **通配符**           | `*`                               | 取最高匹配（优先 LTS）         | 基于时间（1 小时） |
 | **最新版本**         | `latest`                          | 绝对最新版本                  | 基于时间（1 小时） |
+
+当项目声明版本范围时，已安装且匹配的发行版优先于发行版索引中的更新版本。
 
 ### 精确版本
 
@@ -547,7 +374,7 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 ### LTS 代号参考
 
 | 代号 | 主版本号 | LTS 状态                   |
-| ---- | -------- | -------------------------- |
+| -------- | ------------- | ---------------------------- |
 | Hydrogen | 18.x          | 维护到 2025-04-30 |
 | Iron     | 20.x          | 活跃 LTS，支持到 2026-04-30  |
 | Jod      | 22.x          | 活跃 LTS，支持到 2027-04-30  |
@@ -555,16 +382,18 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 
 新的 LTS 代号会根据 Node.js 发布计划动态添加。vite-plus 会从 nodejs.org 获取版本索引来解析代号，确保新 LTS 版本能够自动获得支持。
 
+<a id="version-resolution-priority"></a>
+
 ### 版本解析优先级
 
-在解析应使用哪个 Node.js 版本时，vite-plus 会按以下顺序检查来源。第 2–5 项会从当前目录逐级向上检查到文件系统根目录，并使用第一个包含任一声明的目录；只有都未找到时才会使用第 6–7 项：
+解析要使用的 Node.js 版本时，vite-plus 按顺序检查下列来源。从当前目录向上遍历至文件系统根目录，逐个目录检查第 2–5 项，优先采用首个包含其中任意一项的目录。仅在均未找到时才应用第 6–7 项。全局包命令跳过第 2–5 项：
 
 0. **`VP_NODE_VERSION` 环境变量** (会话覆盖，最高优先级)
    - 由 `vp env use` 通过 shell wrapper eval 设置
    - 覆盖所有基于文件的解析
 
 1. **`.session-node-version`** 文件（会话覆盖）
-   - 由 `vp env use` 写入 CI 中的 `~/.vite-plus/.session-node-version`
+   - 在 CI 中由 `vp env use` 写入 `<STATE>/.session-node-version`
    - 在不使用 wrapper 的 CI 场景中保持行为一致，同时不会将 Windows 交互式 shell 设为全局
    - 通过 `vp env use --unset` 删除
 
@@ -580,23 +409,38 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 5. **`.nvmrc`** 文件
    - 兼容 nvm 的版本文件
 
-6. **用户默认值**（`~/.vite-plus/config.json`）
+6. **用户默认值**（`<CONFIG>/config.json`）
    - 通过 `vp env default <version>` 设置
 
 7. **系统默认值**（最新 LTS）
    - 当找不到任何版本来源时作为回退
+
+### `vp create` 中 npm 模板的 Node.js 版本选择
+
+`vp create` 使用解析出的版本运行 npm 模板，但有一个例外。如果该版本来自第 6 或第 7 个来源，且不在模板的 `engines.node` 范围内，`vp create` 就会选择模板和 `vite-plus` 均支持的发行版。优先使用已安装的发行版，其次是最新的 LTS，最后是最高版本。
+
+是否需要重新选择版本取决于注册表为该标签返回的模板版本所声明的范围。包管理器可能运行其他版本的模板：它可能复用缓存版本，也可能因最低发布时间限制而暂不使用新版本。因此，如果该范围排除了解析出的 Node.js 版本，`vp create` 会通过 `vp add --save-exact --lockfile-only` 向包管理器查询它将使用的版本。此命令在临时目录中运行，采用 `vp dlx` 应用的项目设置，不运行安装脚本。然后 `vp create` 会根据该版本的范围选择 Node.js，并将精确版本传给 `vp dlx`。如果包管理器没有返回精确版本，`vp create` 就会使用注册表中的范围。
+
+没有系统 npm 时，对于 Yarn Classic 以及执行 `vp env off npm` 后的 npm，均由选中 Node.js 发行版自带的 npm 运行模板。此时 `vp create` 也会查询该 npm。旧版 npm 会忽略 `min-release-age` 等较新的设置，因此两者可能选中不同版本。
+
+执行 `vp env off npm` 后，PATH 中的系统 npm 优先于各 Node.js 发行版自带的 npm。无论新项目使用哪个包管理器，切换到选中的发行版后都会保留这一优先级。新建的 npm 项目会使用该系统 npm 的版本。
+
+第 0 到第 5 个来源代表会话或项目的选择，因此 `vp create` 会保留这些选择。在现有 monorepo 中，或者找不到、无法下载或无法启动匹配的发行版时，也会保留解析出的版本。如果包管理器选中的模板版本没有可用的 Node.js 发行版，`vp create` 会将原始版本说明符传给 `vp dlx`。对于未指定版本的模板，npm 此时可以选择支持已解析 Node.js 版本的旧版模板。
+
+这一选择不会更改用户默认值，也不会将 Node.js 版本写入新项目。若项目未声明版本，摘要会建议使用 `vp env pin` 命令。执行 `vp env off npm` 后，如果没有上述系统 npm，新项目会使用安装它的 Node.js 发行版自带的 npm 版本，即使 `VP_PACKAGE_MANAGER` 指定了其他版本也是如此。使用 `--keep-existing` 时，目标中已有的版本文件可以决定使用哪个发行版。若无法下载该发行版，`vp create` 会声明使用 npm 但不指定版本，以便后续安装时接受当时的 npm。
+
+执行 `vp env off npm` 后，如果没有上述系统 npm，模板可能在 `devEngines.packageManager` 中声明一个排除了所选发行版自带 npm 的版本。如果最初解析出的发行版自带的 npm 满足条件，`vp create` 只会在选中的发行版上运行模板。之后由最初解析出的版本安装和格式化项目，摘要也不会建议固定版本。
 
 ### 缓存行为
 
 版本解析结果会被缓存以提升性能：
 
 - **精确版本**：缓存直到源文件的 mtime 变化
-- **范围版本**（部分版本、semver、LTS 别名）：缓存 1 小时，之后重新解析以获取新发布版本
+- **范围版本**（部分版本、semver、LTS 别名）：缓存有效期为 1 小时，或直到符合项目版本范围的已安装发行版发生变化
 
 这可以确保：
 
 - 精确版本锁定快速且可预测
-- 范围规格可以获取新发布版本（例如 `20` 会使用新发布的 `20.20.0`）
 - LTS 别名会自动使用更新的补丁版本
 
 ### 文件格式兼容性
@@ -628,10 +472,7 @@ lts/iron
 | actions/setup-node | ✅              | ✅       | ✅          | ✅            |
 | asdf               | ✅              | ❌       | ❌          | ❌            |
 
-**注意**：Node.js 二进制文件存储在 VP_HOME 中：
-
-- Linux/macOS：`~/.vite-plus/js_runtime/node/{version}/`
-- Windows：`%USERPROFILE%\.vite-plus\js_runtime\node\{version}\`。
+有关已安装 Node.js 版本和版本索引的位置，请参阅[运行时目录结构](./js-runtime.md#runtime-directory-structure)。
 
 ## 实现架构
 
@@ -640,28 +481,28 @@ lts/iron
 ```
 crates/vp_global_cli/
 ├── src/
-│   ├── main.rs                       # 带有 shim 检测的入口点
-│   ├── cli.rs                        # 添加 Env 命令
+│   ├── main.rs                       # Entry point with shim detection
+│   ├── cli.rs                        # Add Env command
 │   ├── shim/
-│   │   ├── mod.rs                    # Shim 模块根
-│   │   ├── dispatch.rs               # 主 shim 分发逻辑
-│   │   ├── exec.rs                   # 平台相关执行
-│   │   └── cache.rs                  # 解析缓存
+│   │   ├── mod.rs                    # Shim module root
+│   │   ├── dispatch.rs               # Main shim dispatch logic
+│   │   ├── exec.rs                   # Platform-specific execution
+│   │   └── cache.rs                  # Resolution cache
 │   └── commands/
 │       └── env/
-│           ├── mod.rs                # Env 命令模块
-│           ├── config.rs             # 配置和版本解析
-│           ├── setup.rs              # setup 子命令实现
-│           ├── doctor.rs             # doctor 子命令实现
-│           ├── which.rs              # which 子命令实现
-│           ├── current.rs            # --current 实现
-│           ├── default.rs            # default 子命令实现
-│           ├── on.rs                 # on 子命令实现
-│           ├── off.rs                # off 子命令实现
-│           ├── pin.rs                # pin 子命令实现
-│           ├── unpin.rs              # unpin 子命令实现
-│           ├── list.rs               # list 子命令实现
-│           └── use.rs                # use 子命令实现
+│           ├── mod.rs                # Env command module
+│           ├── config.rs             # Configuration and version resolution
+│           ├── setup.rs              # setup subcommand implementation
+│           ├── doctor.rs             # doctor subcommand implementation
+│           ├── which.rs              # which subcommand implementation
+│           ├── current.rs            # current implementation
+│           ├── default.rs            # default subcommand implementation
+│           ├── on.rs                 # on subcommand implementation
+│           ├── off.rs                # off subcommand implementation
+│           ├── pin.rs                # pin subcommand implementation
+│           ├── unpin.rs              # unpin subcommand implementation
+│           ├── list.rs               # list subcommand implementation
+│           └── use.rs                # use subcommand implementation
 ```
 
 ### Shim 分发流程
@@ -686,13 +527,11 @@ manager adds its tools without discarding the inherited set. Explicit
 versions and update the child environment. Ordinary Unix shims, Windows
 trampolines, and `vp env exec` shim mode share the same dispatch behavior.
 
-Package-manager installations report the executables available in their bin
-directory; a system installation may lack an alias. Bundled npm follows the
-selected Node runtime, while an independently selected npm keeps its own bin
-directory ahead of the runtime's bundled npm.
-JS delegation retains the order of directories already on PATH. Explicit version
-selection promotes its selected directories instead; both use the shared helper's
-existing `PrependOptions` policy.
+安装的包管理器会报告其 bin 目录中可用的可执行文件；系统安装可能缺少某些别名。内置 npm 随所选 Node 运行时而定，独立选定的 npm 则将自己的 bin 目录置于运行时内置 npm 之前。在系统优先模式下，无论项目选择哪个包管理器，PATH 中的系统 npm 都保留其位置：内置 npm 和项目固定的 npm 都不会排在它前面。对于托管运行时，PATH 首位会放置一个只包含所选 `node` 的目录。运行时的 bin 目录放在最后，以便仍可使用 Corepack 等其他工具。shim、`vp install` 和 `vp dlx` 等包管理器命令、`vp run` 和 `vp exec` 等以 JavaScript 运行的命令，以及 `vp env exec` 都遵循这一规则。`vp env exec` 参数中的 npm 版本优先于系统 npm。
+
+系统 npm 在选中的 `node` 上运行。有些 npm 安装会改为启动固定的 Node.js：在 Windows 上，启动器优先使用同目录的 `node.exe`，Fedora 则会将某个 Node.js 的路径写入 `npm-cli.js`。对于这些情况，会将 `<CACHE>/npm-launcher` 下的一个目录放到系统 npm 所在目录之前。该目录中的 `npm` 和 `npx` 使用 PATH 中的 `node` 启动同一个 npm，从而使 `devEngines.runtime` 和 `npm_node_execpath` 与所选 Node.js 保持一致。
+
+JS 委托会保留 PATH 上已有目录的顺序。显式选择版本则会将所选目录提前；二者均使用共享辅助函数已有的 `PrependOptions` 策略。
 
 `VP_BYPASS` remains a separate PATH-style list of Vite+ directories to exclude.
 It prevents loops between multiple installations in system-first mode and is
@@ -719,9 +558,8 @@ preserved through `vp env exec`.
 
 - 符号链接会保留 argv[0] - 执行符号链接时，argv[0] 会被设置为符号链接路径，而不是目标路径
 - Volta 已成功验证的模式
-- 只需维护一个二进制 - 更新 `current/bin/vp` 即可让所有 shims 生效
+- 单个二进制文件处理所有托管的 shim
 - 不会产生二进制堆积问题（符号链接只是文件系统指针）
-- 相对符号链接（例如 `../current/bin/vp`）可在同一目录树内正常工作
 
 ### 3. 在 Windows 上使用 Trampoline 可执行文件
 
@@ -744,15 +582,9 @@ preserved through `vp env exec`.
 - Windows 不支持 `execve` 风格的进程替换
 - 在 Windows 上使用 `spawn` 并正确传递退出码是标准做法
 
-### 5. 将 VP_HOME 与缓存分离
+### 5. 将已安装的工具与可丢弃的缓存分开
 
-**决策**：保持 VP_HOME（bin、config）与缓存（Node 二进制）分离。
-
-**理由**：
-
-- 缓存使用 XDG/平台标准位置（已实现）
-- VP_HOME 需要对用户可访问，以便进行 PATH 配置
-- 允许清理缓存而不破坏 shim 设置
+托管的运行时和包管理器位于 `<DATA>` 下，因此清空 `<CACHE>` 后仍可使用已安装的工具。请参阅[目录布局](./directory-layout.md#category-mapping)。
 
 ### 6. 基于 mtime 的缓存失效
 
@@ -788,7 +620,7 @@ v22.13.0  # 回退到最新 LTS
 3. `package.json#devEngines.runtime`
 4. `package.json#engines.node`
 5. `.nvmrc`
-6. **用户默认值**：通过 `vp env default <version>` 配置（存储在 `~/.vite-plus/config.json` 中）
+6. **用户默认值**：通过 `vp env default <version>` 配置（存储在 `<CONFIG>/config.json` 中）
 7. **系统默认值**：最新 LTS 版本
 
 ### 安装失败
@@ -810,129 +642,19 @@ vp: npx 在 Node 5.2.0+ 中可用
 
 ### PATH 配置错误
 
-```bash
-$ vp env doctor
-安装
-  ✓ VP_HOME    ~/.vite-plus
-  ✓ Bin directory     exists
-  ✓ Shims             node, npm, npx
-
-Configuration
-  ✓ Node.js           managed mode
-
-PATH
-  ✗ vp                不在 PATH 中
-                      期望值： ~/.vite-plus/bin
-
-    将以下内容添加到你的 shell 配置文件（~/.zshrc、~/.bashrc 等）：
-
-      . "$HOME/.vite-plus/env"
-
-    然后重新启动你的终端。
-
-...
-
-✗ Some issues found.
-```
+运行 `vp env doctor`，检查 shell 能找到哪些二进制文件。在托管模式下，shim 目录应位于系统工具之前。在系统优先模式下，后备目录应位于系统工具之后。
 
 ## 用户体验
 
 ### 通过安装脚本进行首次设置
 
-**关于目录结构的说明：**
-
-- 所有二进制文件（vp CLI 和 shims）：`~/.vite-plus/bin/`
-
-全局 CLI 安装脚本（`packages/global/install.sh`）将更新为：
-
-1. 将 `vp` 二进制安装到 `~/.vite-plus/current/bin/vp`
-2. 创建符号链接 `~/.vite-plus/bin/vp` → `../current/bin/vp`
-3. 配置 shell PATH，将 `~/.vite-plus/bin` 包含进去
-4. 根据环境设置 Node.js 版本管理器：
-   - **CI 环境**：自动启用（无提示）
-   - **没有系统 Node.js**：自动启用（无提示）
-   - **交互式且存在系统 Node.js**：提示用户“是否要让 Vite+ 管理 Node.js 版本？”
-5. 如果已经配置过，则静默跳过
-
-```bash
-$ curl -fsSL https://vite.plus | sh
-
-正在设置 VITE+...
-
-是否要让 Vite+ 管理 Node.js 版本？
-按 Enter 接受（Y/n）：
-
-✔ VITE+ 安装成功！
-
-  面向 Web 的统一工具链。
-
-  快速开始：
-    vp create       创建新项目
-    vp env          管理 Node.js 版本
-    vp install      安装依赖
-    vp dev          启动开发服务器
-
-  Node.js 现在由 Vite+ 管理（通过 vp env）。
-  运行 vp env doctor 验证你的设置。
-
-  运行 vp help 获取更多信息。
-
-  注意：请运行 `source ~/.zshrc` 或重启终端。
-```
+[安装程序](./directory-layout.md#installers)负责设置全局启动器。[shell 配置](../crates/vp_global_cli/src/commands/env/setup.rs)将环境脚本写入 `<CONFIG>`，并根据所选模式放置 shim。即使 `<BIN>` 位于 `<DATA>` 之外，脚本也会使用解析出的路径。
 
 ### 手动设置
 
-如果用户拒绝或需要重新配置：
+运行 `vp env setup` 并按照为你的 shell 提供的说明操作。更改配置后，运行 `vp env setup --refresh` 重新生成脚本和 shim。重启终端和 IDE，然后运行 `vp env doctor` 验证结果。
 
-```bash
-$ vp env setup
-
-正在设置 vite-plus 环境...
-
-已创建 shims：
-  /Users/user/.vite-plus/bin/node
-  /Users/user/.vite-plus/bin/npm
-  /Users/user/.vite-plus/bin/npx
-
-将以下内容添加到你的 shell 配置文件（~/.zshrc、~/.bashrc 等）：
-
-  export PATH="/Users/user/.vite-plus/bin:$PATH"
-
-如需 IDE 支持（VS Code、Cursor），请确保 bin 目录在系统 PATH 中：
-  - macOS：添加到 ~/.profile 或使用 launchd
-  - Linux：添加到 ~/.profile，以便与显示管理器集成
-  - Windows：系统属性 → 环境变量 → Path
-
-重启你的终端和 IDE，然后运行 'vp env doctor' 进行验证。
-```
-
-### Doctor 输出（健康）
-
-```bash
-$ vp env doctor
-安装
-  ✓ VP_HOME    ~/.vite-plus
-  ✓ Bin directory     exists
-  ✓ Shims             node, npm, npx
-
-Configuration
-  ✓ Node.js           managed mode
-  ✓ IDE integration   env sourced in ~/.zshenv
-
-PATH
-  ✓ vp                位于 PATH 首位
-  ✓ node              ~/.vite-plus/bin/node (vp shim)
-  ✓ npm               ~/.vite-plus/bin/npm (vp shim)
-  ✓ npx               ~/.vite-plus/bin/npx (vp shim)
-
-版本解析
-    目录         /Users/user/projects/my-app
-    来源            .node-version
-    版本           20.18.0
-  ✓ Node 二进制文件       已安装
-
-✓ 所有检查均已通过
-```
+### Doctor 输出
 
 **带会话覆盖的 Doctor 输出：**
 
@@ -950,6 +672,7 @@ Configuration
                       Written by 'vp env use'. Run 'vp env use --unset' to remove.
 
 ...
+
 ⚠ Some warnings found.
 ```
 
@@ -990,59 +713,7 @@ Configuration
 ...
 ```
 
-**Doctor 输出（异常）：**
-
-```bash
-$ vp env doctor
-安装
-  ✓ VP_HOME    ~/.vite-plus
-  ✗ Bin directory     does not exist
-  ✗ Missing shims     node, npm, npx
-                      Run 'vp env setup' to create bin directory and shims.
-
-Configuration
-  ✓ Node.js           managed mode
-
-PATH
-  ✗ vp                不在 PATH 中
-                      预期位置：~/.vite-plus/bin
-
-    将以下内容添加到你的 shell 配置文件（~/.zshrc、~/.bashrc 等）：
-
-      . "$HOME/.vite-plus/env"
-
-    对于 fish shell，将以下内容添加到 ~/.config/fish/config.fish：
-
-      source "$HOME/.vite-plus/env.fish"
-
-    然后重启终端。
-
-  node                not found
-  npm                 not found
-  npx                 not found
-
-版本解析
-    目录         /Users/user/projects/my-app
-    来源            .node-version
-    版本           20.18.0
-  ⚠ Node 二进制文件       未安装
-                      首次使用时将下载该版本。
-
-冲突
-  ⚠ 检测到 nvm（已设置 NVM_DIR）
-                      建议从 PATH 中移除其他版本管理器
-                      以避免版本冲突。
-
-IDE 设置
-  ⚠ GUI 应用可能无法看到 shell PATH 的更改。
-
-    macOS：
-      添加到 ~/.zshenv 或 ~/.profile：
-        . "$HOME/.vite-plus/env"
-      然后重启 IDE 以应用更改。
-
-✗ Some issues found.
-```
+如果 shell 找不到 `vp` 或托管的 shim，请检查配置文件是否加载了为该 shell 生成的脚本。请参阅[排查 PATH 问题](#troubleshooting-path-issues)。
 
 ## Shell 配置参考
 
@@ -1051,7 +722,7 @@ IDE 设置
 ### Zsh 配置文件
 
 | 文件         | 加载时机                                                             | 使用场景                     |
-| ------------ | -------------------------------------------------------------------- | ---------------------------- |
+| ----------- | ------------------------------------------------------------------------ | ---------------------------------- |
 | `.zshenv`    | **始终** - 每个 zsh 实例（登录、交互式、脚本、子 shell）            | PATH 和环境变量              |
 | `.zprofile`  | 仅登录 shell                                                        | 登录时初始化                 |
 | `.zshrc`     | 仅交互式 shell                                                      | 别名、函数、提示符           |
@@ -1106,7 +777,7 @@ IDE 设置
 Fish shell 的配置模型比 bash/zsh 更简单。
 
 | 文件                              | 加载时机                                                    | 使用场景                         |
-| --------------------------------- | ----------------------------------------------------------- | -------------------------------- |
+| --------------------------------- | -------------------------------------------------------------- | -------------------------------- |
 | `~/.config/fish/config.fish`      | **始终** - 每个 fish 实例（登录、交互式、脚本）           | 包括 PATH 在内的所有配置         |
 | `~/.config/fish/conf.d/*.fish`    | **始终** - 在 config.fish 之前                              | 模块化配置片段                   |
 | `~/.config/fish/functions/*.fish` | 按需加载，在函数被调用时                                     | 自动加载的函数定义              |
@@ -1118,17 +789,12 @@ Fish shell 的配置模型比 bash/zsh 更简单。
 - 这使得 Fish 在 IDE 集成方面比 bash 更可靠
 - 全局变量（`set -U`）可在会话间持久化，无需配置文件
 
-**PATH 语法：**
-
-```fish
-# Fish 使用的语法与 bash/zsh 不同
-set -gx PATH $HOME/.vite-plus/bin $PATH
-```
+Fish 使用 `source` 加载生成的 `<CONFIG>/env.fish` 脚本。
 
 ### 配置文件可能不会加载的情况
 
 | 场景                     | Zsh 行为        | Bash 行为                         | Fish 行为            |
-| ------------------------ | --------------- | --------------------------------- | -------------------- |
+| ------------------------ | --------------- | ----------------------------------- | -------------------- |
 | 非交互式脚本            | 仅 `.zshenv`    | **什么都不加载**（除非设置 `BASH_ENV`） | 加载 `config.fish`   |
 | IDE 启动的进程          | 仅 `.zshenv`    | **什么都不加载**（关键缺口）      | 加载 `config.fish`   |
 | SSH 会话                | 所有登录文件    | 仅 `.bash_profile`               | 加载 `config.fish`   |
@@ -1159,28 +825,9 @@ GUI 启动的 IDE（VS Code、Cursor、JetBrains）在 PATH 继承方面有特�
 
 ### 安装脚本的 Shell 配置
 
-`install.sh` 脚本会在多个 shell 文件中配置 PATH，以获得最大兼容性：
+生成的脚本会配置两个 shim 目录以及用于 `vp env use` 的 shell 包装器。各 shell 的具体说明见[设置](../docs/guide/env.md#setup)。
 
-**对于 Zsh（`$SHELL` 以 `/zsh` 结尾）：**
-
-- 添加到 `~/.zshenv` - 确保所有 zsh 实例都能看到 PATH
-- 添加到 `~/.zshrc` - 确保交互式 shell 中 PATH 位于最前
-
-**对于 Bash（`$SHELL` 以 `/bash` 结尾）：**
-
-- 添加到 `~/.bash_profile` - 供登录 shell 使用（macOS 默认）
-- 添加到 `~/.bashrc` - 供交互式非登录 shell 使用（Linux 默认）
-- 添加到 `~/.profile` - 作为没有 `.bash_profile` 的系统的回退
-
-**对于 Fish（`$SHELL` 以 `/fish` 结尾）：**
-
-- 添加到 `~/.config/fish/config.fish`
-
-**重要说明：**
-
-1. 只修改**已存在**的文件 - 不会创建新的 rc 文件
-2. 检查是否已存在 PATH 条目以避免重复
-3. 追加时带注释标记：`# Vite+ bin (https://viteplus.dev)`
+<a id="troubleshooting-path-issues"></a>
 
 ### PATH 问题排查
 
@@ -1205,15 +852,7 @@ GUI 启动的 IDE（VS Code、Cursor、JetBrains）在 PATH 继承方面有特�
    grep "vite-plus" ~/.config/fish/config.fish
    ```
 
-3. 如果没有找到条目，手动添加到对应文件：
-
-   ```bash
-   # 对于 zsh/bash - 添加这一行：
-   export PATH="$HOME/.vite-plus/bin:$PATH"
-
-   # 对于 fish - 添加这一行：
-   set -gx PATH $HOME/.vite-plus/bin $PATH
-   ```
+3. 如果缺少该条目，请使用安装时打印的 shell 配置说明。对于 zsh 或 bash，配置文件应加载 `<CONFIG>/env`，对于 fish 则应加载 `<CONFIG>/env.fish`。
 
 4. source 该文件或重启终端：
    ```bash
@@ -1235,30 +874,30 @@ GUI 启动的 IDE（VS Code、Cursor、JetBrains）在 PATH 继承方面有特�
 
 - 使用 `#!/usr/bin/env bash` 并设置 `BASH_ENV`
 - 显式 source rc 文件：`source ~/.bashrc`
-- 使用完整路径：`~/.vite-plus/bin/node`
+- 在托管模式下，使用 `<BIN>/node` shim 的绝对路径
 
 注意：Fish 脚本（`#!/usr/bin/env fish`）总是会加载 `config.fish`，因此不适用此问题。
 
 ### 默认版本命令
 
 ```bash
-# 显示当前默认版本
+# Show current default version
 $ vp env default
-默认 Node.js 版本：20.18.0
-  设置来源：~/.vite-plus/config.json
+Default Node.js version: 20.18.0
+  Set via: <CONFIG>/config.json
 
-# 将特定版本设为默认
+# Set a specific version as default
 $ vp env default 22.13.0
-✓ 默认 Node.js 版本已设为 22.13.0
+✓ Default Node.js version set to 22.13.0
 
-# 设置为最新 LTS
+# Set to latest LTS
 $ vp env default lts
-✓ 默认 Node.js 版本已设为 lts（当前为 22.13.0）
+✓ Default Node.js version set to lts (currently 22.13.0)
 
-# 未配置默认值时
+# When no default is configured
 $ vp env default
-未配置默认版本。正在使用最新 LTS（22.13.0）。
-  运行 'vp env default <version>' 来设置默认值。
+No default version configured. Using latest LTS (22.13.0).
+  Run 'vp env default <version>' to set a default.
 ```
 
 ### Node.js 模式命令
@@ -1307,12 +946,12 @@ Node.js 管理已是 managed。
 
 ```bash
 $ vp env which node
-/Users/user/.vite-plus/js_runtime/node/20.18.0/bin/node
+<DATA>/js_runtime/node/20.18.0/bin/node
   Version:    20.18.0
   Source:     /Users/user/projects/my-app/.node-version
 
 $ vp env which npm
-/Users/user/.vite-plus/js_runtime/node/20.18.0/bin/npm
+<DATA>/js_runtime/node/20.18.0/bin/npm
   Version:    20.18.0
   Source:     /Users/user/projects/my-app/.node-version
 ```
@@ -1321,7 +960,7 @@ $ vp env which npm
 
 ```bash
 $ vp env which node
-/Users/user/.vite-plus/js_runtime/node/18.20.0/bin/node
+<DATA>/js_runtime/node/18.20.0/bin/node
   Version:    18.20.0
   Source:     VP_NODE_VERSION (session)
 ```
@@ -1330,14 +969,14 @@ $ vp env which node
 
 ```bash
 $ vp env which tsc
-/Users/user/.vite-plus/packages/typescript/lib/node_modules/typescript/bin/tsc
+<DATA>/packages/typescript/<install-id>/lib/node_modules/typescript/bin/tsc
   Package:    typescript@5.7.0
   Binaries:   tsc, tsserver
   Node:       20.18.0
   Installed:  2024-01-15
 
 $ vp env which eslint
-/Users/user/.vite-plus/packages/eslint/lib/node_modules/eslint/bin/eslint.js
+<DATA>/packages/eslint/<install-id>/lib/node_modules/eslint/bin/eslint.js
   Package:    eslint@9.0.0
   Binaries:   eslint
   Node:       22.13.0
@@ -1345,7 +984,7 @@ $ vp env which eslint
 ```
 
 | 工具类型         | 解析方式                          | 输出                                                         |
-| ---------------- | ----------------------------------- | ------------------------------------------------------------ |
+| ---------------- | ----------------------------------- | -------------------------------------------------------------- |
 | 核心工具         | 来自项目配置的 Node.js 版本        | 二进制路径 + 版本 + 来源                                    |
 | 包管理器         | 匹配 `packageManager` 字段         | 二进制路径 + 包版本 + 来源                                  |
 | 全局包           | 包元数据查询                      | 二进制路径 + 包版本 + Node.js 版本 + 安装日期               |
@@ -1403,28 +1042,28 @@ $ vp env pin lts
 
 ```bash
 $ vp env pin
-固定的版本：20.18.0
-  来源：/Users/user/projects/my-app/.node-version
+Pinned version: 20.18.0
+  Source: /Users/user/projects/my-app/.node-version
 
-# 通过当前目录 package.json 中的 devEngines.runtime 固定
+# Pinned via devEngines.runtime in the current directory's package.json
 $ vp env pin
-固定的版本：24.1.0
-  来源：/Users/user/projects/my-app/package.json（devEngines.runtime）
+Pinned version: 24.1.0
+  Source: /Users/user/projects/my-app/package.json (devEngines.runtime)
 
-# 如果当前目录没有固定，但在父级目录中找到了（.node-version 或
-# devEngines.runtime，按每个目录的解析顺序检查）
+# If no pin in current directory but found in a parent (.node-version or
+# devEngines.runtime, checked in resolution order per directory)
 $ vp env pin
-当前目录未固定版本。
-  继承自：/Users/user/projects/.node-version 的 22.13.0
+No version pinned in current directory.
+  Inherited: 22.13.0 from /Users/user/projects/.node-version
 
 $ vp env pin
-当前目录未固定版本。
-  继承自：/Users/user/projects/package.json（devEngines.runtime）中的 ^24.0.0
+No version pinned in current directory.
+  Inherited: ^24.0.0 from /Users/user/projects/package.json (devEngines.runtime)
 
-# 如果任何地方都没有固定
+# If no pin anywhere
 $ vp env pin
-未固定版本。
-  使用默认值：20.18.0（来自 ~/.vite-plus/config.json）
+No version pinned.
+  Using default: 20.18.0 (from <CONFIG>/config.json)
 ```
 
 **移除固定：**
@@ -1443,7 +1082,7 @@ $ vp env unpin
 ### 版本格式支持
 
 | 输入      | 写入目标的内容       | 行为                                         |
-| --------- | -------------------- | -------------------------------------------- |
+| --------- | --------------------- | ---------------------------------------------- |
 | `20.18.0` | `20.18.0`            | 精确版本（会对注册表进行验证）               |
 | `20.18`   | 例如 `20.18.3`       | 在固定时解析为精确版本                       |
 | `20`      | 例如 `20.19.0`       | 在固定时解析为精确版本                       |
@@ -1456,7 +1095,7 @@ $ vp env unpin
 ### 标志
 
 | 标志                                   | 描述                                                                             |
-| -------------------------------------- | -------------------------------------------------------------------------------- |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `--unpin`                              | 从其当前来源移除固定（`.node-version`、`.nvmrc` 或 `devEngines.runtime`）        |
 | `--no-install`                         | 跳过预下载已固定的版本                                                            |
 | `--force`                              | 无需确认即可覆盖现有固定                                                            |
@@ -1524,53 +1163,49 @@ vite-plus 提供跨 Node 版本的全局包管理，通过 `vp install -g`、`vp
 
 注意：`npm install -g` 会透传给真实的 npm（与 Node 版本相关）。请使用 `vp install -g` 来管理 vite-plus 的全局包。
 
+<a id="how-it-works"></a>
+
 ### 工作方式
 
-当你运行 `vp install -g typescript` 时，vite-plus 会：
+全局包命令按[全局包指南](../docs/guide/package-management/global-packages.md)中列出的顺序解析 Node.js 和 npm。然后，[全局包安装器](../crates/vp_global_cli/src/commands/global/install.rs)会逐一检查请求的包。复用已有安装可以避免重新解析和解压依赖，以及再次运行生命周期脚本。
 
-1. 解析 Node.js 版本（来自 `--node` 标志或当前目录）
-2. 将包安装到 `~/.vite-plus/packages/typescript/`
-3. 记录元数据（包版本、所用 Node 版本、二进制文件）
-4. 为包提供的每个二进制文件创建 shim（`tsc`、`tsserver`）
+<a id="installation-flow"></a>
 
 ### 安装流程
 
-```
-vp install -g typescript
-    │
-    ▼
-解析全局标志 → 路由到受管理的全局安装
-    │
-    ▼
-创建暂存区：~/.vite-plus/tmp/packages/typescript/
-    │
-    ▼
-设置 npm_config_prefix → 暂存目录
-    │
-    ▼
-使用修改后的环境执行 npm
-    │
-    ▼
-成功后：
-├── 移动到：~/.vite-plus/packages/typescript/
-├── 写入配置：~/.vite-plus/packages/typescript.json
-├── 创建 shims：~/.vite-plus/bin/tsc, tsserver
-└── 更新共享 NODE_PATH 链接
-```
+1. 比较版本前先检查 npm 的全局设置。如果 `before`、`min-release-age` 或 `engine-strict` 生效，则始终运行 `npm install -g`。即使精确指定了版本，也可能无法通过这些检查。对于这些安装以及 npm 阻止了脚本执行的安装，均不设置 `registryInstall`。
+2. 将 `typescript@5.7.3` 这样的精确版本直接与已安装版本比较。对于裸包名、标签或范围，先查询目标版本。更新的发行版也可能满足同一范围。
+3. 只有在注册表、包、解析出的版本、Node.js 版本和脚本设置均匹配时，才复用当前生效的安装。检查已安装的 `package.json`、可选的平台包、二进制入口点、`<DATA>/bins/` 中的归属记录以及 `<BIN>` 中的 shim。
+4. 复用时，即使只有标签或范围发生了变化，也要记录新的版本说明供 `vp update -g` 使用。保留安装 ID 和时间戳。
+5. 否则，使用 `<DATA>/packages/typescript/<install-id>/` 等新前缀运行 `npm install -g`。通过包元数据启用新副本，更新 shim，然后清理旧副本。
+
+查询使用与安装时相同的 npm，并查询 npm 别名所指向的目标。对于版本范围，npm 优先选择范围内兼容且未弃用的 `latest`，其次是兼容且未弃用的最高版本。显式标签会选中该标签所指向的发行版。如果查询失败、耗时超过五秒或没有明确的匹配结果，则将原始请求传给 `npm install`。查询在二进制文件锁之外执行。复用包前，Vite+ 会获取该锁并确认同一安装 ID 仍然生效。
+
+即使离线缓存中缺少原生绑定，npm 也可能报告成功。对于平台后缀匹配的直接可选依赖，例如 Apple 芯片上的 `@oxlint/binding-darwin-arm64`，Vite+ 会检查已安装依赖的 `package.json`。缺少其他平台的包不会阻止复用。该检查并不涵盖所有文件或传递依赖。
+
+本地路径和 tarball 始终执行安装，因为即使不提升版本号，其内容也可能改变。两个命令都接受 `--force`，用于跳过复用并重新解析传递依赖。现有的[二进制文件冲突规则](#binary-conflict-handling)仍然适用。
 
 ### 包配置文件
 
-`~/.vite-plus/packages/typescript.json`：
+对于来自注册表的包，`registryInstall.ignoreScripts` 会记录安装时是否使用了 `--ignore-scripts`。`configHash` 涵盖包的注册表和 npm 脚本设置，不存储注册表 URL 或凭据。如果缺少 `registryInstall`，例如旧安装和来自其他来源的包，Vite+ 无法验证是否匹配，因此会重新安装该包。
+
+`<DATA>/packages/typescript.json`:
 
 ```json
 {
   "name": "typescript",
   "version": "5.7.0",
+  "installId": "ca03050d-c093-458c-9627-944bb57a0011",
+  "registryInstall": {
+    "ignoreScripts": false,
+    "configHash": "60487d452e1b0e4274f880515cc3541146ad175939545a9a6abb844228f54e33"
+  },
   "platform": {
     "node": "20.18.0",
     "npm": "10.8.0"
   },
   "bins": ["tsc", "tsserver"],
+  "jsBins": ["tsc", "tsserver"],
   "manager": "npm",
   "installedAt": "2024-01-15T10:30:00Z"
 }
@@ -1580,28 +1215,28 @@ vp install -g typescript
 
 运行 `tsc` 时：
 
-1. shim 读取 `~/.vite-plus/packages/typescript.json`
+1. shim 读取 `<DATA>/packages/typescript.json`
 2. 加载固定的平台（Node 20.18.0）
 3. 使用该 Node 版本的 bin 目录构造 PATH
 4. 设置 NODE_PATH 以包含共享包
-5. 执行 `~/.vite-plus/packages/typescript/lib/node_modules/.bin/tsc`
+5. 运行当前生效的 TypeScript 安装中的 `tsc` 入口点
 
 ### 使用指定 Node.js 版本安装
 
 ```bash
-# 安装全局包（使用当前目录中的 Node.js 版本）
+# Install a global package
 vp install -g typescript
 
-# 使用特定的 Node.js 版本安装
+# Install with a specific Node.js version
 vp install -g --node 22 typescript
 vp install -g --node 20.18.0 typescript
 vp install -g --node lts typescript
 
-# 安装多个包
+# Install multiple packages
 vp install -g typescript eslint prettier
 ```
 
-`--node` 标志允许你指定用于安装的 Node.js 版本。如果未提供，则会从当前目录解析版本（与 shim 行为相同）。
+`--node` 标志允许你指定安装时使用的 Node.js 版本。未提供时，则按[工作原理](#how-it-works)中所列的顺序处理。
 
 ### 升级与卸载
 
@@ -1617,6 +1252,12 @@ vp update -g
 vp remove -g typescript
 ```
 
+`vp update -g` 根据安装时记录的版本说明（包元数据中的 `versionSpec`，缺省为 `latest`）解析各包，并精确安装解析出的版本。常规更新（未使用 `--latest` 且未显式指定版本说明）会在解析出的发行版未被弃用且其 `engines.node` 接受更新所用的 Node.js 版本时安装该发行版。否则，会在高于已安装版本且不高于解析出版本的范围内，选择符合条件的最新发行版。如果没有符合条件的候选版本，就保留已安装版本，并打印警告说明原因。由于常规更新遵循记录的标签或范围，发布者将标签移回旧版本时，它会安装对应的旧版本。`--latest` 和 `typescript@6` 这样的显式版本说明会安装请求解析到的发行版，如果该发行版已弃用或其 `engines.node` 排除了所用的 Node.js 版本，则会发出警告。
+
+如果包来自目录、tarball、Git 或 URL，其元数据会以 `sourceSpec` 记录来源。`vp update -g` 和 `vp outdated -g` 会跳过这类包，因为注册表中同名的包可能与它无关。显式指定来源（例如 `vp update -g ./my-tool`）会重新安装该包。旧版 Vite+ 写入的元数据没有 `sourceSpec`：此时，从 `node_modules` 指向安装目录外部文件夹的链接仍可表明该包是从文件夹安装的，但通过 tarball、Git 或 URL 安装的包看起来与从注册表安装的包相同，会从注册表更新。
+
+<a id="binary-conflict-handling"></a>
+
 ### 二进制冲突处理
 
 当两个包提供相同的二进制名称时（例如 `eslint` 和 `eslint-v9` 都提供 `eslint` 二进制），vite-plus 采用 **Volta 风格的硬失败** 方式：
@@ -1626,17 +1267,17 @@ vp remove -g typescript
 每个二进制都有一个按二进制划分的配置文件，用于跟踪哪个包拥有它：
 
 ```
-~/.vite-plus/
+<DATA>/
   packages/
-    typescript.json      # 包元数据
+    typescript.json      # Package metadata
     eslint.json
-  bins/                  # 按二进制划分的配置文件
+  bins/                  # Per-binary config files
     tsc.json             # { "package": "typescript", ... }
     tsserver.json
     eslint.json          # { "package": "eslint", ... }
 ```
 
-**二进制配置格式**（`~/.vite-plus/bins/tsc.json`）：
+**二进制文件配置格式**（`<DATA>/bins/tsc.json`）：
 
 ```json
 {
@@ -1707,7 +1348,7 @@ $ vp remove -g typescript
 
 二进制执行使用按二进制划分的配置进行确定性查找：
 
-1. 检查 `~/.vite-plus/bins/{binary}.json` 以获取拥有者包
+1. 检查 `<DATA>/bins/{binary}.json` 以确定所属包
 2. 加载包元数据以获取 Node.js 版本和二进制路径
 3. 如果未找到，则说明该二进制未安装（不进行回退扫描）
 
@@ -1719,88 +1360,9 @@ $ vp remove -g typescript
 
 #### 为什么需要这样
 
-```
-~/.vite-plus/
-├── bin/                          ← 在 $PATH 上（只有这个目录）
-│   ├── node → ../current/bin/vp  (shim)
-│   ├── npm → ../current/bin/vp   (shim)
-│   └── npx → ../current/bin/vp   (shim)
-└── js_runtime/node/20.18.0/bin/  ← 不在 $PATH 上
-    ├── node
-    ├── npm
-    ├── npx
-    └── codex                     ← 由 `npm i -g` 安装，但无法访问
-```
+例如，`npm install -g codex` 可能将可执行文件放入 `<DATA>/js_runtime/node/20.18.0/bin/`，而 shell 只能看到 shim 目录。npm 成功退出后，shim 会对照原始 `PATH` 检查 npm 全局前缀。如果无法找到该可执行文件，shim 可以询问是否将其链接到 `<BIN>`。
 
-用户通常会运行 `npm install -g codex`，这会安装到受管理 Node 的 bin 目录中——但它不在 `$PATH` 上。这个二进制会悄悄变得不可访问。
-
-#### 调用流程：`npm install -g codex`（带安装后提示）
-
-```
-用户运行：npm install -g codex
-         │
-         ▼
-┌─────────────────────────┐
-│  ~/.vite-plus/bin/npm   │  （指向 vp 二进制的符号链接）
-│  argv[0] = "npm"        │
-└────────────┬────────────┘
-             │
-             ▼
-┌───────────────────────────────────────────────────────────┐
-│  dispatch("npm", ["install", "-g", "codex"])               │
-│  (crates/vp_global_cli/src/shim/dispatch.rs)             │
-│                                                             │
-│  1–5. vpx / recursion / bypass / shim / core checks        │
-│  6. 解析版本         → 20.18.0                             │
-│  7. 确保已安装       → ok                                  │
-│  8. 定位 npm 二进制   → ~/.vite-plus/js_runtime/          │
-│                           node/20.18.0/bin/npm              │
-│  9. 保存 original_path = $PATH                             │
-│  10. 将 node bin 目录前置到 PATH                           │
-│  11. 设置递归标记                                          │
-│                                                             │
-│  ┌─── npm 全局安装检测 ─────────────────────────────────┐  │
-│  │                                                       │  │
-│  │  parse_npm_global_install(args)                       │  │
-│  │    → 检测到 "install" + "-g"                         │  │
-│  │    → 提取包：["codex"]                               │  │
-│  │    → 返回 Some(NpmGlobalInstall)                    │  │
-│  │                                                       │  │
-│  │  spawn_tool(npm_path, args)    ← 不是 exec！         │  │
-│  │    → 运行真实的 npm install -g codex                 │  │
-│  │    → 等待完成，exit_code = 0                         │  │
-│  │                                                       │  │
-│  │  check_npm_global_install_result(                     │  │
-│  │      pkgs, ver, orig_path, npm_path)                  │  │
-│  │                                                       │  │
-│  │    ┌─ 确定实际的 npm 全局前缀 ─────────────────────┐ │  │
-│  │    │  运行 `npm config get prefix` → 例如 /usr/local│ │  │
-│  │    │  npm_bin_dir = <prefix>/bin/                    │ │  │
-│  │    │  （回退：如果 npm 失败则使用 node_dir）         │ │  │
-│  │    └────────────────────────────────────────────────┘ │  │
-│  │                                                       │  │
-│  │    ┌─ npm_bin_dir 是否在 original_path 中？ ────────┐ │  │
-│  │    │  YES → 返回（二进制已在 PATH 上）             │ │  │
-│  │    │  NO  → 继续进行按二进制检查                    │ │  │
-│  │    └────────────────────────────────────────────────┘ │  │
-│  │                                                       │  │
-│  │    → for each binary in package:                      │  │
-│  │        skip core shims (node/npm/npx/vp)              │  │
-│  │        if already exists in ~/.vite-plus/bin/:         │  │
-│  │          if BinConfig exists → managed_conflicts       │  │
-│  │          skip (不要覆盖)                              │  │
-│  │        check source exists in npm_bin_dir             │  │
-│  │        add to missing_bins list                       │  │
-│  │    → warn about managed conflicts                     │  │
-│  │    → interactive? prompt to create links              │  │
-│  │      non-interactive? create links directly           │  │
-│  │                                                       │  │
-│  │  return exit_code (0)                                 │  │
-│  └───────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────┘
-```
-
-**与 `vp install -g` shims 的冲突**：如果某个二进制已经存在于 `~/.vite-plus/bin/` 中，并且有一个 BinConfig 文件（`~/.vite-plus/bins/{name}.json`），则它由 `vp install -g` 管理。shim 会向用户发出警告，而不是静默跳过：
+**与 `vp install -g` 的 shim 冲突**：如果二进制文件已存在于 `<BIN>/` 中，且有 BinConfig 文件（`<DATA>/bins/{name}.json`），则它由 `vp install -g` 管理。shim 会向用户发出警告，不会静默跳过：
 
 ```
 'codex' 已由 `vp install -g` 管理。请先运行 `vp uninstall -g` 再进行替换。
@@ -1809,19 +1371,19 @@ $ vp remove -g typescript
 **交互模式**（stdin 是 TTY）：
 
 ```
-'codex' 在你的 PATH 中不可用。
-要创建一个链接到 ~/.vite-plus/bin/ 以使其可用吗？[Y/n]
+'codex' is not available on your PATH.
+Create a link in <BIN>/ to make it available? [Y/n]
 ```
 
 如果用户确认（Y 或回车）：
 
-- 创建符号链接：`~/.vite-plus/bin/codex` → `~/.vite-plus/js_runtime/node/20.18.0/bin/codex`
-- 打印：`已将 'codex' 链接到 ~/.vite-plus/bin/codex`
+- 创建符号链接：`<BIN>/codex` → `<DATA>/js_runtime/node/20.18.0/bin/codex`
+- 打印：`Linked 'codex' to <BIN>/codex`
 
 **非交互模式**（管道/CI）：
 
 - 直接创建符号链接（无需提示）
-- 打印：`已将 'codex' 链接到 ~/.vite-plus/bin/codex`
+- 打印：`Linked 'codex' to <BIN>/codex`
 - 打印相同的提示
 
 #### 调用流程：普通 `npm install react` — 不受影响
@@ -1847,9 +1409,9 @@ $ vp remove -g typescript
 
 #### `npm uninstall -g` 链接清理
 
-当检测到 `npm uninstall -g` 时，shim 会使用 `spawn_tool()`（与 install 类似）以便在 npm 完成后继续保留控制权。在运行 npm 之前，它会从包的 `package.json` 中收集二进制名称（这些文件将被 npm 删除）。在成功卸载后，它会从 `~/.vite-plus/bin/` 中移除对应的符号链接。
+检测到 `npm uninstall -g` 时，shim 使用 `spawn_tool()`（与安装时相同），以便在 npm 结束后保留控制权。在运行 npm 之前，它会从包的 `package.json`（将由 npm 删除）中收集二进制文件名。卸载成功后，它会从 `<BIN>/` 删除相应的符号链接。
 
-**通过 BinConfig 进行链接跟踪**：当 `npm install -g` 在 `~/.vite-plus/bin/` 中创建链接时，会写入一个 `source: "npm"` 的 BinConfig 到 `~/.vite-plus/bins/{name}.json`。这用于区分 npm 创建的链接、`vp install -g` 管理的 shims（`source: "vp"`）以及用户拥有的二进制（没有 BinConfig）。
+**通过 BinConfig 跟踪链接**：当 `npm install -g` 在 `<BIN>/` 中创建链接时，会将带有 `source: "npm"` 的 `BinConfig` 写入 `<DATA>/bins/{name}.json`。由此可将 npm 创建的链接与 `vp install -g` 管理的 shim（`source: "vp"`）及用户自己的二进制文件（没有 BinConfig）区分开来。
 
 **安全的卸载清理**：`npm uninstall -g` 只会移除那些具有 `source: "npm"` 的 BinConfig，并且其 `package` 字段与正在卸载的包匹配的链接。这样可以防止删除后来被另一个提供相同 bin 名称的包覆盖的链接。用户拥有的二进制和 `vp install -g` 管理的 shims 永远不会被触碰。
 
@@ -1906,7 +1468,7 @@ vp env exec python --version      # 失败：非 shim 工具需要 --node
 ### 标志
 
 | 标志               | 描述                                                                       |
-| ------------------ | -------------------------------------------------------------------------- |
+| ------------------ | ----------------------------------------------------------------------------- |
 | `--node <version>` | 要使用的 Node.js 版本（对 shim 工具可选，对其他命令必需）                   |
 | `--npm <version>`  | 要使用的 npm 版本（尚未实现，使用内置 npm）                                 |
 
@@ -1931,6 +1493,8 @@ A direct `vp env exec` starts a fresh tool selection, honoring the target direct
 1. **Version Resolution**: Specified versions are resolved to exact versions
 2. **Auto-Install**: If the version isn't installed, it's downloaded automatically
 3. **PATH Construction**: Constructs PATH with specified version's bin directory
+   - 在系统优先模式下，系统 npm 仍优先于该版本内置的 npm，即使项目选择了其他包管理器也是如此。此时，PATH 中最前面是只包含指定 `node` 的目录，最后是该版本的 bin 目录。
+   - `--npm` 和 `--package-manager npm@<version>` 优先于系统优先模式下的 npm。
 4. **Tool Tracking**: Records the supplied tools in `VP_PATH_INJECTED_TOOLS`, together with the new PATH
 
 ### 示例
@@ -1972,15 +1536,18 @@ echo "所有测试都通过了！"
 
 ## 列表命令（本地）
 
-`vp env list`（别名 `ls`）命令显示本地已安装的 Node.js 版本。
+`vp env list`（别名 `ls`）命令列出托管的 Node.js 和包管理器版本。即使同一版本来自多个注册表，也只会列出一次。更改注册表后，列出的版本可能无法离线使用。
+
+这份清单包含完整的 `.cache-v1` 安装和[已确认的 `.verified-v1` 安装](./package-manager-detection.md#when-vite-verifies-a-pin)。它不包含仅用于初始化的 pnpm 副本。下例假设项目选择了单独安装的 `pnpm@10.18.0`。
 
 ### 使用方法
 
 ```bash
-$ vp env list
-* v18.20.0
-* v20.18.0 default
-* v22.13.0 current
+$ vp env list node
+Node.js
+  * v18.20.0
+  * v20.18.0 default
+  * v22.13.0 current
 ```
 
 - 当前版本所在行以蓝色高亮显示
@@ -1989,64 +1556,66 @@ $ vp env list
 ### 标志
 
 | 标志     | 描述    |
-| -------- | ------- |
+| -------- | -------------- |
 | `--json` | 以 JSON 输出 |
 
 ### JSON 输出
 
 ```bash
 $ vp env list --json
-[
-  {"version": "18.20.0", "current": false, "default": false},
-  {"version": "20.18.0", "current": false, "default": true},
-  {"version": "22.13.0", "current": true, "default": false}
-]
+{
+  "node": [
+    {"version": "18.20.0", "current": false, "default": false},
+    {"version": "20.18.0", "current": false, "default": true},
+    {"version": "22.13.0", "current": true, "default": false}
+  ],
+  "package_managers": {
+    "bun": [],
+    "npm": [],
+    "pnpm": [{"version": "10.18.0", "current": true, "default": false}],
+    "yarn": []
+  }
+}
 ```
 
 ### 空状态
 
 ```bash
-$ vp env list
-未安装任何 Node.js 版本。
-
-使用以下命令安装版本：vp env install <version>
+$ vp env list node
+Node.js
+  No versions installed.
 ```
 
 ## List-Remote 命令
 
-`vp env list-remote`（别名 `ls-remote`）命令显示注册表中可用的 Node.js 版本。
+`vp env list-remote`（别名 `ls-remote`）命令列出来自所选注册表的 Node.js 和包管理器发行版。`installed` 标志使用与 `vp env list` 相同的清单。
 
 ### 使用方法
 
 ```bash
-# 列出最近的版本（默认：最近 10 个 major 版本，升序）
+# List recent versions (default: last 10 major versions, ascending order)
 $ vp env list-remote
-v20.0.0
-v20.1.0
-...
-v20.18.0 (Iron)
-v22.0.0
-...
-v22.13.0 (Jod)
-v24.0.0
 
-# 仅列出 LTS 版本
+# List only Node.js releases
+$ vp env list-remote node
+
+# List only LTS versions
 $ vp env list-remote --lts
 
-# 按 major 版本过滤
+# Filter by major version
 $ vp env list-remote 20
 
-# 显示所有版本
+# Show all versions
 $ vp env list-remote --all
 
-# 按最新优先排序
+# Sort newest first
 $ vp env list-remote --sort desc
 ```
 
 ### 标志
 
 | 标志                 | 描述                         |
-| -------------------- | ---------------------------- |
+| -------------------- | ----------------------------------- |
 | `--lts`              | 仅显示 LTS 版本              |
 | `--all`              | 显示所有版本（不只是最近的） |
 | `--json`             | 以 JSON 输出                 |
@@ -2055,16 +1624,17 @@ $ vp env list-remote --sort desc
 ### JSON 输出
 
 ```bash
-$ vp env list-remote --json
+$ vp env list-remote pnpm 10.18.0 --json
 {
-  "versions": [
-    {"version": "24.0.0", "lts": false, "latest": true},
-    {"version": "22.13.0", "lts": "Jod", "latest_lts": true},
-    {"version": "22.12.0", "lts": "Jod", "latest_lts": false},
-    ...
-  ]
+  "package_managers": {
+    "pnpm": [
+      {"version": "10.18.0", "latest": false, "installed": true, "current": true, "default": false}
+    ]
+  }
 }
 ```
+
+<a id="clean-command"></a>
 
 ## 清理命令
 
@@ -2074,8 +1644,9 @@ $ vp env list-remote --json
 
 - Preserves the Node.js version currently resolved for the working directory.
 - Preserves the configured global default Node.js version, when one is set.
-- Removes every other directory under `~/.vite-plus/js_runtime/node/`.
-- Removes all downloaded package-manager installs under `~/.vite-plus/package_manager/`.
+- 删除其他托管的 Node.js 版本和废弃的下载。
+- 保留每个包管理器配置的默认版本，以及 `vp` 和它的 shim 选中的版本。这些版本可能不同。如果 Vite+ 无法解析这些版本，就跳过该包管理器。
+- 删除所有注册表和固定完整性值对应的未使用包管理器版本副本。每个删除的版本只计数一次。
 
 ### 示例
 
@@ -2085,19 +1656,22 @@ $ vp env clean
 ✓ Removed 4 package manager installs
 ```
 
-### 当前命令（JSON）
+## Current 命令（JSON）
 
-```bash
-$ vp env --current --json
+`vp env current --json` 报告选定的工具及其可执行文件路径。此示例中，项目指定了一个不带完整性哈希的 npm 版本。`r-<key>` 目录标识提供 npm 的注册表。
+
+如果项目指定了完整性哈希，新安装会改用 `p-<key>`。该键同时包含哈希和注册表选择信息。Vite+ 在[为托管的包管理器选择注册表](./package-manager-detection.md#registry-selection)时会忽略项目和工作区的 `.npmrc` 文件。
+
+```json
 {
-  "version": "20.18.0",
-  "source": ".node-version",
-  "project_root": "/Users/user/projects/my-app",
-  "node_path": "/Users/user/.cache/vite-plus/js_runtime/node/20.18.0/bin/node",
-  "tool_paths": {
-    "node": "/Users/user/.cache/vite-plus/js_runtime/node/20.18.0/bin/node",
-    "npm": "/Users/user/.cache/vite-plus/js_runtime/node/20.18.0/bin/npm",
-    "npx": "/Users/user/.cache/vite-plus/js_runtime/node/20.18.0/bin/npx"
+  "node": {
+    "version": "20.18.0",
+    "source": ".node-version",
+    "source_path": "/Users/user/projects/my-app/.node-version",
+    "project_root": "/Users/user/projects/my-app",
+    "bin_path": "<DATA>/js_runtime/node/20.18.0/bin/node",
+    "installed": true,
+    "mode": "managed"
   },
   "package_manager": {
     "name": "npm",
@@ -2105,121 +1679,35 @@ $ vp env --current --json
     "source": "packageManager",
     "source_path": "/Users/user/projects/my-app/package.json",
     "project_root": "/Users/user/projects/my-app",
-    "bin_path": "/Users/user/.vite-plus/package_manager/npm/11.14.0/npm/bin/npm"
+    "bin_paths": {
+      "npm": "<DATA>/package_manager/npm/.cache-v1/11.14.0/r-<key>/npm/bin/npm",
+      "npx": "<DATA>/package_manager/npm/.cache-v1/11.14.0/r-<key>/npm/bin/npx"
+    },
+    "installed": true,
+    "mode": "managed"
   }
 }
 ```
 
 ## 环境变量
 
-| Variable                 | Description                                                                                     | Default        |
-| ------------------------ | ----------------------------------------------------------------------------------------------- | -------------- |
-| `VP_HOME`                | Base directory for bin and config                                                               | `~/.vite-plus` |
-| `VP_NODE_VERSION`        | Session override for Node.js version (set by `vp env use`)                                      | unset          |
-| `VP_LOG`                 | Log level: debug, info, warn, error                                                             | `warn`         |
-| `VP_DEBUG_SHIM`          | Enable extra shim diagnostics                                                                   | unset          |
-| `VP_BYPASS`              | PATH-style list of bin dirs to skip when finding system tools; set `=1` to bypass shim entirely | unset          |
-| `VP_PATH_INJECTED_TOOLS` | **Internal**: Records tools with real binary directories injected into PATH                     | unset          |
-| `VP_ENV_USE_EVAL_ENABLE` | **Internal**: Set by shell wrappers to signal that `vp env use` output will be eval'd           | unset          |
+| Variable                 | Description                                                                                     | Default |
+| ------------------------ | ----------------------------------------------------------------------------------------------- | ------- |
+| `VP_HOME` | 用于选择单根目录布局的绝对路径 | 未设置 |
+| `VP_NODE_VERSION`        | Session override for Node.js version (set by `vp env use`)                                      | unset   |
+| `VP_LOG`                 | Log level: debug, info, warn, error                                                             | `warn`  |
+| `VP_DEBUG_SHIM`          | Enable extra shim diagnostics                                                                   | unset   |
+| `VP_BYPASS`              | PATH-style list of bin dirs to skip when finding system tools; set `=1` to bypass shim entirely | unset   |
+| `VP_PATH_INJECTED_TOOLS` | **Internal**: Records tools with real binary directories injected into PATH                     | unset   |
+| `VP_ENV_USE_EVAL_ENABLE` | **Internal**: Set by shell wrappers to signal that `vp env use` output will be eval'd           | unset   |
 
 ## Unix 特定注意事项
 
-### Shim 结构
-
-```
-VP_HOME/
-├── bin/
-│   ├── vp -> ../current/bin/vp      # Symlink to actual binary
-│   ├── node -> ../current/bin/vp    # Symlink to same binary
-│   ├── npm -> ../current/bin/vp     # Symlink to same binary
-│   ├── npx -> ../current/bin/vp     # Symlink to same binary
-│   └── tsc -> ../current/bin/vp     # Symlink for global package
-└── current/
-    └── bin/
-        └── vp                        # 实际的 vp CLI 二进制文件
-```
-
-### argv[0] 检测如何工作
-
-当用户运行 `node` 时：
-
-1. Shell 在 PATH 中找到 `~/.vite-plus/bin/node`
-2. 这是一个指向 `../current/bin/vp` 的符号链接
-3. 内核解析符号链接并执行 `vp` 二进制文件
-4. `argv[0]` 被设置为调用路径：`node`（或完整路径）
-5. `vp` 二进制文件从 `argv[0]` 中提取工具名（得到 "node"）
-6. 进入 node 的 shim 逻辑分发
-
-**关键洞察**：符号链接会保留 argv[0]。这与 Volta 成功采用的模式相同。
-
-### 符号链接创建
-
-所有 shims 都使用相对符号链接：
-
-```bash
-# 核心工具
-ln -sf ../current/bin/vp ~/.vite-plus/bin/node
-ln -sf ../current/bin/vp ~/.vite-plus/bin/npm
-ln -sf ../current/bin/vp ~/.vite-plus/bin/npx
-
-# 全局包二进制
-ln -sf ../current/bin/vp ~/.vite-plus/bin/tsc
-```
+`<BIN>/node` 处托管的 Node.js shim 是一个指向 CLI 的符号链接。Unix 会将调用名称保留在 `argv[0]` 中，因此同一个二进制文件就能分派对 `node` 或 `npm` 的调用。[Unix 设置代码](../crates/vp_global_cli/src/commands/env/setup/unix.rs)使用解析出的安装路径。
 
 ## Windows 特定注意事项
 
-### Shim 结构
-
-```
-VP_HOME\
-├── bin\
-│   ├── vp.exe       # Trampoline forwarding to current\bin\vp.exe
-│   ├── node.exe     # Trampoline shim (sets VP_SHIM_TOOL=node)
-│   ├── npm.exe      # Trampoline shim (sets VP_SHIM_TOOL=npm)
-│   ├── npx.exe      # Trampoline shim (sets VP_SHIM_TOOL=npx)
-│   └── tsc.exe      # Trampoline shim for global package
-└── current\
-    └── bin\
-        ├── vp.exe       # 实际的 vp CLI 二进制文件
-        └── vp-shim.exe  # 跳板模板（作为 Shims 复制）
-```
-
-### 跳板可执行文件
-
-Windows Shims 使用轻量级跳板 `.exe` 文件（参见 [RFC：用于 Shims 的跳板 EXE](./trampoline-exe-for-shims.md)）。每个跳板都会从自身文件名中检测工具名称，设置 `VP_SHIM_TOOL`，并启动 `vp.exe`。这样可以避免 `.cmd` 包装器带来的“终止批处理作业 (Y/N)?”提示，并且无需单独的包装格式即可在所有 Shell（cmd.exe、PowerShell、Git Bash）中工作。
-
-#### 为什么不使用符号链接？
-
-在 Unix 上，Shims 是指向 vp 二进制文件的符号链接，这保留了用于工具检测的 argv[0]。在 Windows 上，我们改为显式调用 `vp env exec <tool>`，而不是使用符号链接，因为：
-
-1. **需要管理员权限**：Windows 符号链接需要管理员权限或开发者模式
-2. **Git Bash 支持不稳定**：符号链接模拟因 Git for Windows 版本而异
-
-因此，使用跳板 `.exe` 文件。完整设计请参见 [RFC：用于 Shims 的跳板 EXE](./trampoline-exe-for-shims.md)。
-
-**工作方式**：
-
-1. 用户运行 `npm install`
-2. Windows 在 PATH 中找到 `~/.vite-plus/bin/npm.exe`
-3. 跳板设置 `VP_SHIM_TOOL=npm` 并启动 `vp.exe`
-4. `vp env exec` 命令处理版本解析和执行
-
-**这种方法的好处**：
-
-- 只需更新 `current\bin\` 中的单个 `vp.exe` 二进制文件
-- 所有 Shims 都是简单的 `.cmd` 文本文件和 Shell 脚本（没有二进制拷贝）
-- 与 Volta 的 Windows 方案一致
-- 包装脚本清晰易读
-- 可在 cmd.exe/PowerShell 和 Git Bash 中工作
-
-### Windows 安装（install.ps1）
-
-Windows 安装程序（`install.ps1`）遵循以下流程：
-
-1. Download and install `vp.exe` and `vp-shim.exe` to `~/.vite-plus/current/bin/`
-2. Create `~/.vite-plus/bin/vp.exe` trampoline (copy of `vp-shim.exe`)
-3. Create shim trampolines: `node.exe`, `npm.exe`, `npx.exe` (via `vp env setup`)
-4. Configure User PATH to include `~/.vite-plus/bin`
+Windows 使用[跳板可执行文件](./trampoline-exe-for-shims.md)。例如，`<BIN>/npm.exe` 从文件名识别工具，设置 `VP_SHIM_TOOL=npm` 并启动 `vp.exe`。即使 `<BIN>` 与 `<DATA>` 相互独立，跳板程序也能借助配套文件定位当前生效的 CLI。
 
 ## 测试策略
 
@@ -2261,7 +1749,7 @@ env-doctor/
 
 ## 安全考虑
 
-1. **路径验证**：验证执行的二进制文件位于 VP_HOME/cache 路径下
+1. **路径校验**：对照解析出的安装目录检查托管的二进制文件
 2. **避免路径遍历**：在构造路径之前清理版本字符串
 3. **原子安装**：使用临时目录 + 重命名模式（已实现）
 4. **日志清理**：不要记录敏感的环境变量。
@@ -2289,7 +1777,7 @@ env-doctor/
 
 1. 为 `npm`、`npx` 添加 shim
 2. 实现 `vp env which`
-3. 实现 `vp env --current --json`
+3. 实现 `vp env current --json`
 4. 增强 doctor，加入冲突检测
 5. 为受管全局包实现 `vp install -g` / `vp remove -g` / `vp update -g`
 6. 实现包元数据存储
@@ -2328,7 +1816,7 @@ env-doctor/
 
 已做出以下决策：
 
-1. **VP_HOME 默认位置**：`~/.vite-plus` - 简单、易记的路径，用户容易查找和配置。
+1. **目录布局**：分离式安装和单根目录安装均使用 [`VpDirs`](./directory-layout.md)。
 
 2. **Windows Shim 策略**：使用会设置 `VP_SHIM_TOOL` 并启动 `vp.exe` 的 Trampoline `.exe` 文件 - 避免出现“Terminate batch job?”提示，可在所有 shell 中工作。参见 [RFC：用于 Shim 的 Trampoline EXE](./trampoline-exe-for-shims.md)。
 

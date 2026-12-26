@@ -2,7 +2,8 @@ import { resolve } from 'node:path';
 
 import type { VoidZeroThemeConfig } from '@voidzero-dev/vitepress-theme';
 import { extendConfig } from '@voidzero-dev/vitepress-theme/config';
-import { defineConfig, type HeadConfig } from 'vitepress';
+import type { HeadConfig } from 'vitepress';
+import { defineConfig } from 'vitepress';
 import { groupIconMdPlugin, groupIconVitePlugin } from 'vitepress-plugin-group-icons';
 import llmstxt from 'vitepress-plugin-llms';
 import { withMermaid } from 'vitepress-plugin-mermaid';
@@ -13,7 +14,7 @@ import { resolveDocsSiteOrigin } from './site-origin.ts';
 // copies of the install scripts and llms dumps, so the https://vite.plus
 // installer shortcuts and absolute site URLs must point at the deploy's
 // origin instead of production. The deploy workflows set DOCS_SITE_ORIGIN via
-// the deploy-docs composite action; markdown content is rewritten through
+// the build-docs composite action; markdown content is rewritten through
 // markdown-it below, and Vue components read the __DOCS_*__ define constants.
 const siteOrigin = resolveDocsSiteOrigin();
 const docsOrigin = siteOrigin || 'https://viteplus.dev';
@@ -48,6 +49,7 @@ const guideSidebar = [
         link: '/guide/migrate',
         items: [
           { text: '迁移规则', link: '/guide/migrate-rules' },
+          { text: '从 Jest 迁移', link: '/guide/migrate-jest' },
           { text: '升级至 Vitest 5', link: '/guide/vitest-v5' },
         ],
       },
@@ -78,6 +80,7 @@ const guideSidebar = [
         link: '/guide/cache',
         items: [
           { text: '自动数据跟踪', link: '/guide/automatic-data-tracking' },
+          { text: '远程缓存', link: '/guide/remote-caching' },
           { text: 'GitHub Actions 缓存', link: '/guide/github-actions-cache' },
         ],
       },
@@ -198,7 +201,10 @@ const guideSidebar = [
   },
   {
     text: '参考',
-    items: [{ text: '故障排查', link: '/guide/troubleshooting' }],
+    items: [
+      { text: '故障排查', link: '/guide/troubleshooting' },
+      { text: 'TLS 和 CA 证书', link: '/guide/tls' },
+    ],
   },
 ];
 
@@ -383,37 +389,26 @@ export default extendConfig(
           ],
         },
       },
-      transformHead({ page, pageData }) {
+      transformHead({ page, pageData: { frontmatter } }): Array<HeadConfig> {
         const url = 'https://viteplus.zhcndoc.com/' + page.replace(/\.md$/, '').replace(/index$/, '');
-
-        const canonicalUrlEntry: HeadConfig = [
-          'link',
-          {
-            rel: 'canonical',
-            href: url,
-          },
-        ];
-
-        const ogInfo: HeadConfig[] = [
-          ['meta', { property: 'og:title', content: pageData.frontmatter.title ?? 'Vite+ 中文文档' }],
+        const title = typeof frontmatter.title === 'string' ? frontmatter.title : 'Vite+ 中文文档';
+        const description =
+          typeof frontmatter.description === 'string'
+            ? frontmatter.description
+            : 'Web 的统一工具链，用一个工具管理运行时、包管理器和前端技术栈。';
+        return [
+          ['meta', { property: 'og:title', content: title }],
           [
             'meta',
             {
               property: 'og:image',
-              content: `https://viteplus.zhcndoc.com/${pageData.frontmatter.cover ?? 'og.jpg'}`,
+              content: `https://viteplus.zhcndoc.com/${frontmatter.cover ?? 'og.jpg'}`,
             },
           ],
           ['meta', { property: 'og:url', content: url }],
-          [
-            'meta',
-            {
-              property: 'og:description',
-              content: pageData.frontmatter.description ?? 'Web 的统一工具链，用一个工具管理运行时、包管理器和前端技术栈。',
-            },
-          ],
+          ['meta', { property: 'og:description', content: description }],
+          ['link', { rel: 'canonical', href: url }],
         ];
-
-        return [...ogInfo, canonicalUrlEntry];
       },
       markdown: {
         config(md) {

@@ -12,7 +12,7 @@
 ## `vp env off pnpm`
 
 
-## `PATH=${VP_HOME}/bin${PATH_SEPARATOR}${workspace}/system-bin${PATH_SEPARATOR}${PATH} NPM_CONFIG_REGISTRY=http://127.0.0.1:9 node print-doctor-configuration.cjs pnpm`
+## `PATH=${VP_HOME}/bin${PATH_SEPARATOR}${workspace}/system-bin${PATH_SEPARATOR}${PATH} VP_PM_REGISTRY=http://127.0.0.1:9 node print-doctor-configuration.cjs pnpm`
 
 doctor 报告系统 pnpm 二进制文件，未解析所声明的范围
 
@@ -34,7 +34,7 @@ Package Manager Resolution
   ✓ PM binary         <workspace>/system-bin/pnpm
 ```
 
-## `PATH=${VP_HOME}/bin${PATH_SEPARATOR}${workspace}/system-bin${PATH_SEPARATOR}${PATH} NPM_CONFIG_REGISTRY=http://127.0.0.1:9 vp env current pnpm --json`
+## `PATH=${VP_HOME}/bin${PATH_SEPARATOR}${workspace}/system-bin${PATH_SEPARATOR}${PATH} VP_PM_REGISTRY=http://127.0.0.1:9 vp env current pnpm --json`
 
 current 报告相同的系统 pnpm 选择
 
@@ -54,7 +54,7 @@ current 报告相同的系统 pnpm 选择
 }
 ```
 
-## `PATH=${VP_HOME}/bin${PATH_SEPARATOR}${workspace}/system-bin${PATH_SEPARATOR}${PATH} NPM_CONFIG_REGISTRY=http://127.0.0.1:9 vp env print pnpm`
+## `PATH=${VP_HOME}/bin${PATH_SEPARATOR}${workspace}/system-bin${PATH_SEPARATOR}${PATH} VP_PM_REGISTRY=http://127.0.0.1:9 vp env print pnpm`
 
 print 导出系统 pnpm 目录
 

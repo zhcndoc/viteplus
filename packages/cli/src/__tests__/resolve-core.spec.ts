@@ -1,49 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import corePkg from '../../../core/package.json' with { type: 'json' };
 import cliPkg from '../../package.json' with { type: 'json' };
 import { resolveCore } from '../resolve-core.ts';
-
-// The core version encodes the bundled Vite version, so it differs from the
-// CLI version (rfcs/core-version-alignment.md).
-const CORE_VERSION = corePkg.version;
-
-function writePackageJson(directory: string, manifest: Record<string, unknown>): void {
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, 'package.json'), JSON.stringify(manifest));
-}
-
-function writeCore(
-  directory: string,
-  name = '@voidzero-dev/vite-plus-core',
-  version = CORE_VERSION,
-): void {
-  writePackageJson(directory, {
-    name,
-    version,
-    exports: { '.': './index.js', './pack': './pack.js', './package.json': './package.json' },
-  });
-  writeFileSync(join(directory, 'index.js'), '');
-  writeFileSync(join(directory, 'pack.js'), '');
-}
-
-function writeCli(
-  directory: string,
-  version = cliPkg.version,
-  viteSpec = `npm:@voidzero-dev/vite-plus-core@${CORE_VERSION}`,
-): void {
-  writePackageJson(directory, {
-    name: 'vite-plus',
-    version,
-    dependencies: { vite: viteSpec },
-    exports: { './package.json': './package.json' },
-  });
-}
+import { CORE_VERSION, writeCli, writeCore, writePackageJson } from './vite-plus-fixture.ts';
 
 describe('resolveCore', () => {
   let root: string;
@@ -159,17 +123,19 @@ describe('resolveCore', () => {
     rmSync(bundled, { recursive: true });
     // pnpm injects NODE_PATH, which can supply an unrelated Vite package.
     // Check the missing dependency in a process without global search paths.
-    execFileSync(process.execPath, [
-      '--no-global-search-paths',
-      '--input-type=module',
-      '--eval',
-      `import { strict as assert } from 'node:assert';
+    expect(() =>
+      execFileSync(process.execPath, [
+        '--no-global-search-paths',
+        '--input-type=module',
+        '--eval',
+        `import { strict as assert } from 'node:assert';
        import { resolveCore } from ${JSON.stringify(new URL('../resolve-core.ts', import.meta.url).href)};
        assert.throws(
          () => resolveCore('', ${JSON.stringify(project)}, ${JSON.stringify(cliModule)}),
          /Could not resolve the bundled Vite/,
        );`,
-    ]);
+      ]),
+    ).not.toThrow();
   });
 
   it.each(['project', 'bundled'])('rejects upstream Vite in the %s dependency', (location) => {
@@ -191,6 +157,6 @@ describe('resolveCore', () => {
   it('reports a missing core subpath instead of selecting a project copy', () => {
     writeCore(projectCore);
     rmSync(join(bundled, 'pack.js'));
-    expect(() => resolveCore('/pack', project, cliModule)).toThrow();
+    expect(() => resolveCore('/pack', project, cliModule)).toThrow(/pack/);
   });
 });

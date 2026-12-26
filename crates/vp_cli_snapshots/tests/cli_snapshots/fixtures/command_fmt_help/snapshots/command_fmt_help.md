@@ -1,161 +1,185 @@
-# 命令格式帮助
+# command_fmt_help
 
 ## `vp fmt -h`
 
 ```
-VITE+ - Web 统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-用法：vp fmt [路径]... [选项]
+Usage: vp fmt [PATH]... [OPTIONS]
 
-格式化代码。
-选项将转发给 Oxfmt。
+Format code. Configure under `fmt` in `vite.config.ts`.
+Options are forwarded to Oxfmt.
 
-可用的位置参数：
-  [路径]...  单个文件、路径或路径列表。也支持 Glob 模式。（请务必将其括在引号中，否则 Shell 可能会在传递前展开它们。）也支持使用 `!` 前缀的排除模式，例如 `'!**/fixtures/*.js'`。如果未提供，则使用当前工作目录。
+Available positional items:
+  [PATH]...  Single file, path or list of paths. Glob patterns are also supported. (Be sure to quote them, otherwise your shell may expand them before passing.) Exclude patterns with `!` prefix like `'!**/fixtures/*.js'` are also supported. If not provided, current working directory is used.
 
-模式选项：
-  --stdin-filepath=路径  指定用于推断解析器的文件名
+Mode Options:
+  --stdin-filepath=PATH  Specify the file name to use to infer which parser to use
+  --migrate=prettier     Migrate Prettier config into `fmt` in `vite.config.ts`
 
-输出选项：
-  --write           就地格式化并写入文件（默认）
-  --check           检查文件是否已格式化，同时显示统计信息
-  --list-different  列出将被修改的文件
+Output Options:
+  --write           Format and write files in place (default)
+  --check           Check if files are formatted, also show statistics
+  --list-different  List files that would be changed
 
-忽略选项：
-  --ignore-path=路径   忽略文件的路径。可以多次指定。如果未指定，则使用当前目录中的 .gitignore 和 .prettierignore。
-  --with-node-modules  格式化 node_modules 目录中的代码（默认跳过）
+Ignore Options:
+  --ignore-path=PATH   Path to ignore file(s). Can be specified multiple times. If not specified, `.prettierignore` in the current directory is used.
+  --with-node-modules  Format code in node_modules directory (skipped by default)
+  --no-ignore          Disable ignore sources; without a value, disables `all`. Takes an optional comma-separated list of kinds attached with `=`, e.g. `--no-ignore=vcs,config`:
+                        * `vcs` - `.gitignore` files and `.git/info/exclude`
+                        * `cli` - `.prettierignore` files, `--ignore-path` flags and `!` prefixed exclude paths (those are ignored even when passed)
+                        * `config` - `ignorePatterns` in config files
+                        * `all` - all of the above
 
-运行时选项：
-  --no-error-on-unmatched-pattern  当模式未匹配时不以错误退出
-  --threads=整数                    要使用的线程数。设置为 1 表示仅使用 1 个 CPU 核心。
+Runtime Options:
+  --no-error-on-unmatched-pattern  Do not exit with error when pattern is unmatched
+  --threads=INT                    Number of threads to use. Set to 1 for using only 1 CPU core.
 
-可用选项：
-  -h, --help  打印帮助信息
+Available options:
+  -h, --help  Prints help information
 
-示例：
+Examples:
   vp fmt
   vp fmt src --check
   vp fmt . --write
 
-文档：https://viteplus.dev/guide/fmt
+Documentation: https://viteplus.dev/guide/fmt
 ```
 
 ## `vp fmt --help`
 
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-用法：vp fmt [PATH]... [OPTIONS]
+Usage: vp fmt [PATH]... [OPTIONS]
 
-格式化代码。
-选项将传递给 Oxfmt。
+Format code. Configure under `fmt` in `vite.config.ts`.
+Options are forwarded to Oxfmt.
 
-可用的位置参数：
-  [PATH]...  单个文件、路径或路径列表。也支持 Glob 模式。（请务必将其括起来，否则 Shell 可能会在传递之前展开它们。）也支持使用 `!` 前缀的排除模式，例如 `'!**/fixtures/*.js'`。如果未提供，则使用当前工作目录。
+Available positional items:
+  [PATH]...  Single file, path or list of paths. Glob patterns are also supported. (Be sure to quote them, otherwise your shell may expand them before passing.) Exclude patterns with `!` prefix like `'!**/fixtures/*.js'` are also supported. If not provided, current working directory is used.
 
-模式选项：
-  --stdin-filepath=PATH  指定用于推断解析器的文件名
+Mode Options:
+  --stdin-filepath=PATH  Specify the file name to use to infer which parser to use
+  --migrate=prettier     Migrate Prettier config into `fmt` in `vite.config.ts`
 
-输出选项：
-  --write           原地格式化并写入文件（默认）
-  --check           检查文件是否已格式化，同时显示统计信息
-  --list-different  列出将被修改的文件
+Output Options:
+  --write           Format and write files in place (default)
+  --check           Check if files are formatted, also show statistics
+  --list-different  List files that would be changed
 
-忽略选项：
-  --ignore-path=PATH   忽略文件的路径。可多次指定。如果未指定，则使用当前目录中的 .gitignore 和 .prettierignore。
-  --with-node-modules  格式化 node_modules 目录中的代码（默认跳过）
+Ignore Options:
+  --ignore-path=PATH   Path to ignore file(s). Can be specified multiple times. If not specified, `.prettierignore` in the current directory is used.
+  --with-node-modules  Format code in node_modules directory (skipped by default)
+  --no-ignore          Disable ignore sources; without a value, disables `all`. Takes an optional comma-separated list of kinds attached with `=`, e.g. `--no-ignore=vcs,config`:
+                        * `vcs` - `.gitignore` files and `.git/info/exclude`
+                        * `cli` - `.prettierignore` files, `--ignore-path` flags and `!` prefixed exclude paths (those are ignored even when passed)
+                        * `config` - `ignorePatterns` in config files
+                        * `all` - all of the above
 
-运行时选项：
-  --no-error-on-unmatched-pattern  当模式未匹配时不要退出并报错
-  --threads=INT                    要使用的线程数。设置为 1 以仅使用 1 个 CPU 核心。
+Runtime Options:
+  --no-error-on-unmatched-pattern  Do not exit with error when pattern is unmatched
+  --threads=INT                    Number of threads to use. Set to 1 for using only 1 CPU core.
 
-可用选项：
-  -h, --help  显示帮助信息
+Available options:
+  -h, --help  Prints help information
 
-示例：
+Examples:
   vp fmt
   vp fmt src --check
   vp fmt . --write
 
-文档：https://viteplus.dev/guide/fmt
+Documentation: https://viteplus.dev/guide/fmt
 ```
 
 ## `vp help fmt`
 
 ```
-VITE+ - Web 统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-用法：vp fmt [PATH]... [OPTIONS]
+Usage: vp fmt [PATH]... [OPTIONS]
 
-格式化代码。
-选项将传递给 Oxfmt。
+Format code. Configure under `fmt` in `vite.config.ts`.
+Options are forwarded to Oxfmt.
 
-可用的位置参数：
-  [PATH]...  单个文件、路径或路径列表。也支持 Glob 模式。（请务必将其括起来，否则 Shell 可能会在传递前展开它们。）也支持使用 `!` 前缀的排除模式，例如 `'!**/fixtures/*.js'`。如果未提供，则使用当前工作目录。
+Available positional items:
+  [PATH]...  Single file, path or list of paths. Glob patterns are also supported. (Be sure to quote them, otherwise your shell may expand them before passing.) Exclude patterns with `!` prefix like `'!**/fixtures/*.js'` are also supported. If not provided, current working directory is used.
 
-模式选项：
-  --stdin-filepath=PATH  指定用于推断所用解析器的文件名
+Mode Options:
+  --stdin-filepath=PATH  Specify the file name to use to infer which parser to use
+  --migrate=prettier     Migrate Prettier config into `fmt` in `vite.config.ts`
 
-输出选项：
-  --write           就地格式化并写入文件（默认）
-  --check           检查文件是否已格式化，同时显示统计信息
-  --list-different  列出将发生更改的文件
+Output Options:
+  --write           Format and write files in place (default)
+  --check           Check if files are formatted, also show statistics
+  --list-different  List files that would be changed
 
-忽略选项：
-  --ignore-path=PATH   要忽略的文件路径。可以多次指定。如果未指定，则使用当前目录中的 .gitignore 和 .prettierignore。
-  --with-node-modules  格式化 node_modules 目录中的代码（默认跳过）
+Ignore Options:
+  --ignore-path=PATH   Path to ignore file(s). Can be specified multiple times. If not specified, `.prettierignore` in the current directory is used.
+  --with-node-modules  Format code in node_modules directory (skipped by default)
+  --no-ignore          Disable ignore sources; without a value, disables `all`. Takes an optional comma-separated list of kinds attached with `=`, e.g. `--no-ignore=vcs,config`:
+                        * `vcs` - `.gitignore` files and `.git/info/exclude`
+                        * `cli` - `.prettierignore` files, `--ignore-path` flags and `!` prefixed exclude paths (those are ignored even when passed)
+                        * `config` - `ignorePatterns` in config files
+                        * `all` - all of the above
 
-运行时选项：
-  --no-error-on-unmatched-pattern  模式未匹配时不退出并报错
-  --threads=INT                    要使用的线程数。设置为 1 表示仅使用 1 个 CPU 核心。
+Runtime Options:
+  --no-error-on-unmatched-pattern  Do not exit with error when pattern is unmatched
+  --threads=INT                    Number of threads to use. Set to 1 for using only 1 CPU core.
 
-可用选项：
-  -h, --help  显示帮助信息
+Available options:
+  -h, --help  Prints help information
 
-示例：
+Examples:
   vp fmt
   vp fmt src --check
   vp fmt . --write
 
-文档：https://viteplus.dev/guide/fmt
+Documentation: https://viteplus.dev/guide/fmt
 ```
 
 ## `vp format --help`
 
 ```
-VITE+ - Web 统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-用法：vp fmt [PATH]... [OPTIONS]
+Usage: vp fmt [PATH]... [OPTIONS]
 
-格式化代码。
-选项将传递给 Oxfmt。
+Format code. Configure under `fmt` in `vite.config.ts`.
+Options are forwarded to Oxfmt.
 
-可用的位置参数：
-  [PATH]...  单个文件、路径或路径列表。也支持 Glob 模式。（请务必将其括起来，否则 Shell 可能会在传递之前展开它们。）也支持使用 `!` 前缀的排除模式，例如 `'!**/fixtures/*.js'`。如果未提供，则使用当前工作目录。
+Available positional items:
+  [PATH]...  Single file, path or list of paths. Glob patterns are also supported. (Be sure to quote them, otherwise your shell may expand them before passing.) Exclude patterns with `!` prefix like `'!**/fixtures/*.js'` are also supported. If not provided, current working directory is used.
 
-模式选项：
-  --stdin-filepath=PATH  指定用于推断解析器的文件名
+Mode Options:
+  --stdin-filepath=PATH  Specify the file name to use to infer which parser to use
+  --migrate=prettier     Migrate Prettier config into `fmt` in `vite.config.ts`
 
-输出选项：
-  --write           就地格式化并写入文件（默认）
-  --check           检查文件是否已格式化，同时显示统计信息
-  --list-different  列出将被修改的文件
+Output Options:
+  --write           Format and write files in place (default)
+  --check           Check if files are formatted, also show statistics
+  --list-different  List files that would be changed
 
-忽略选项：
-  --ignore-path=PATH   要忽略的文件路径。可以多次指定。如果未指定，则使用当前目录中的 .gitignore 和 .prettierignore。
-  --with-node-modules  格式化 node_modules 目录中的代码（默认跳过）
+Ignore Options:
+  --ignore-path=PATH   Path to ignore file(s). Can be specified multiple times. If not specified, `.prettierignore` in the current directory is used.
+  --with-node-modules  Format code in node_modules directory (skipped by default)
+  --no-ignore          Disable ignore sources; without a value, disables `all`. Takes an optional comma-separated list of kinds attached with `=`, e.g. `--no-ignore=vcs,config`:
+                        * `vcs` - `.gitignore` files and `.git/info/exclude`
+                        * `cli` - `.prettierignore` files, `--ignore-path` flags and `!` prefixed exclude paths (those are ignored even when passed)
+                        * `config` - `ignorePatterns` in config files
+                        * `all` - all of the above
 
-运行时选项：
-  --no-error-on-unmatched-pattern  当模式未匹配时不退出并报错
-  --threads=INT                    要使用的线程数。设置为 1 表示仅使用 1 个 CPU 核心。
+Runtime Options:
+  --no-error-on-unmatched-pattern  Do not exit with error when pattern is unmatched
+  --threads=INT                    Number of threads to use. Set to 1 for using only 1 CPU core.
 
-可用选项：
-  -h, --help  打印帮助信息
+Available options:
+  -h, --help  Prints help information
 
-示例：
+Examples:
   vp fmt
   vp fmt src --check
   vp fmt . --write
 
-文档：https://viteplus.dev/guide/fmt
+Documentation: https://viteplus.dev/guide/fmt
 ```

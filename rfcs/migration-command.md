@@ -40,7 +40,7 @@
 - ✅ **配置文件**：
   - .oxlintrc → vite.config.ts（lint 部分）
   - .oxfmtrc → vite.config.ts（format 部分）
-- ✅ **tsconfig.json 清理**：移除已弃用的 `esModuleInterop: false`（会导致 oxlint tsgolint 错误）
+- ✅ **清理 tsconfig.json**：移除已弃用的 `esModuleInterop: false`（会导致 Oxlint 类型感知后端出错）
 
 **此命令可选迁移的内容**（会提示确认）：
 

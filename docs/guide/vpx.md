@@ -26,7 +26,7 @@ vpx [options] <pkg[@version]> [args...]
 
 ### 选项
 
-- `-p, --package <name>` 在运行命令前安装一个或多个额外的包
+- `-p, --package <name>` 在运行命令前安装指定的包。每个包都要单独传入一次，包括提供该命令的包
 - `-c, --shell-mode` 在 shell 中执行命令
 - `-s, --silent` 抑制 Vite+ 输出，只显示命令输出
 
@@ -61,6 +61,8 @@ vpx --watch ./server.ts
 vpx --env-file=.env ./scripts/migrate.ts
 vpx --tsconfig tsconfig.scripts.json ./tools/gen.ts
 ```
+
+<a id="files-and-package-names"></a>
 
 ### 文件与软件包名称
 
@@ -99,9 +101,13 @@ vpx --tsconfig tsconfig.scripts.json ./tools/gen.ts
 // scripts/release.ts
 ```
 
+如果项目中没有全局安装的 `vp`，通过 `npm run` / `vp run` 或 `PATH="$PWD/node_modules/.bin:$PATH" ./scripts/release.ts` 调用时，`#!/usr/bin/env vpx` 会解析到本地的 `node_modules/.bin/vpx`。请保留 `#!/usr/bin/env vpx`，不要改用 `node --import`。
+
 ### 在 `package.json` 脚本中使用
 
 `vite-plus` 包中的 `vpx` bin 可以独立运行脚本，因此在 `package.json` 中使用 `"seed": "vpx ./scripts/seed.ts"` 无需全局 CLI。它会使用启动自身的 Node.js；在 `vp run` 和包管理器脚本中，这就是项目所用的 Node.js 版本。
+
+<a id="using-node-js-directly"></a>
 
 ### 直接使用 Node.js {#using-nodejs-directly}
 
@@ -164,12 +170,12 @@ vpx --watch --inspect --clear-screen=false ./src/index.ts
 
 `vpx` 会读取 tsconfig 编译选项，但不会据此执行类型检查。每个文件会使用其上方最近的、通过 `files`、`include`、`exclude` 或项目 `references` 包含该文件的 `tsconfig.json`，与 `tsc` 一致，并会解析 `extends`。`node_modules` 中的文件不使用 tsconfig；没有被任何 tsconfig 包含的文件也一样，因此会使用下方默认值。不过，这类文件仍会像 tsx 一样，通过上方最近的 `tsconfig.json` 解析 `paths` 别名：例如，根 tsconfig 的 `include` 为 `["src"]` 时，`scripts/` 中的脚本仍可导入与 `src/` 相同的别名。配置取决于文件的位置，而非工作目录，因此 `vpx` 无论从哪里运行，都会以相同方式编译该文件。
 
-`--tsconfig <path>` 会对每个文件应用指定配置，包括该配置未包含的文件。不使用 `--tsconfig` 时，可按优先顺序通过 `TSX_TSCONFIG_PATH`、`TS_NODE_PROJECT` 或 `OXC_TSCONFIG_PATH` 选择配置。如果指定的文件不存在或 tsconfig 解析失败，`vpx` 会发出警告，并在不使用该配置的情况下运行。
+`--tsconfig <path>` 则会对每个文件应用同一份配置，包括该配置未包含的文件。如果没有指定 `--tsconfig`，可以按顺序通过 `TSX_TSCONFIG_PATH`、`TS_NODE_PROJECT` 或 `OXC_TSCONFIG_PATH` 选择配置。如果 `--tsconfig` 指定的文件不存在，`vpx` 会报错退出。如果是上述某个变量指定了不存在的文件，或 tsconfig 解析失败，`vpx` 会打印警告，并在不使用该配置的情况下运行。
 
 没有适用 tsconfig 的文件会将 `compilerOptions` 视为空对象：
 
 | 选项                              | 未使用 tsconfig 时的行为                                                                                                                                                                                                                                                                                |
-| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `module`                          | 模块格式由 `package.json` 的 `"type"` 决定：`"module"` 时使用 ESM，否则使用 CommonJS。`.mts` 始终为 ESM，`.cts` 始终为 CommonJS。若 tsconfig 的 `module` 为 `node16`、`node18`、`nodenext`、`es2015` 或更高版本，则 `.ts` 和 `.tsx` 文件会作为 ESM 运行，不受 `"type"` 影响；对于 `node*` 值，`tsc` 和 tsx 则会遵循 `"type"`。 |
 | `paths`、`baseUrl`                  | 无。导入按照 Node.js 规则解析，此外还支持 `.js` 指向 `.ts` 或 `.tsx`、`.mjs` 指向 `.mts`、`.cjs` 指向 `.cts`，以及省略扩展名的导入。                                                                                                                         |
 | `useDefineForClassFields`         | `true`：类字段使用 `[[Define]]` 语义并原生运行，与 `target` 为 `ES2022` 或更高版本时相同。较低的 `target` 会像 `tsc` 一样切换到 `[[Set]]` 语义。                                                                                                              |
@@ -186,7 +192,7 @@ vpx --watch --inspect --clear-screen=false ./src/index.ts
 `.jsx` 和 `.tsx` 文件会编译为 JSX 运行时调用，默认为 React。请安装所用的运行时（`react` 或 `jsxImportSource` 指定的软件包）；Vite+ 不会捆绑 JSX 运行时。tsconfig 选项会选择运行时：
 
 | tsconfig `jsx`                  | 输出                                                                                                                                 |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
 | 未设置或为 `"react-jsx"`        | 自动运行时：从 `<jsxImportSource>/jsx-runtime` 导入 `jsx()` 和 `jsxs()`；`jsxImportSource` 默认为 `react`                             |
 | `"react-jsxdev"`                | 开发运行时：从 `<jsxImportSource>/jsx-dev-runtime` 导入 `jsxDEV()`，并传入每个元素的文件名、行号和列号                               |
 | `"react"`                       | 经典运行时：使用 `React.createElement()` 或 `jsxFactory`；片段使用 `React.Fragment` 或 `jsxFragmentFactory`                           |
@@ -221,11 +227,12 @@ import { h, Fragment } from 'my-jsx';
 - **`.cts` 文件中的 `import` 或 `export`：** tsx 会将其编译为 CommonJS，`vpx` 则会报错。请将文件改名为 `.mts`，或使用 `import x = require()` 和 `export =`。
 - **CommonJS 包中的 `import`：** 对于没有 `"type": "module"` 的包，tsx 会将使用 `import`、`export` 或 `import.meta` 的 `.ts` 或 `.js` 文件编译为 CommonJS，因此 `__filename`、`__dirname` 和 `require` 仍有效。`vpx` 会像 Node.js 一样将此类文件作为 ES module 运行，因此这些变量未定义；从 ES module 默认导入时也只会取得该模块的 default export，而非整个模块。请改用 `import.meta.filename`、`import.meta.dirname` 和 `createRequire(import.meta.url)`。
 - **`require()` 解析：** tsx 会将 `require('./a.js')` 映射到 `a.ts`，并对 `require()` 应用 tsconfig `paths`。`vpx` 按 Node.js 规则解析 `require()`，因此请写出 `.ts` 扩展名，并且只在 `import` 中使用 `paths` 别名。
+- **没有扩展名的路径**：`tsx scripts/seed` 会运行 `scripts/seed.ts`，而 `vpx` 会将 `scripts/seed` 当作包名（参见[文件和包名称](#files-and-package-names)），且找不到 `./scripts/seed`。请写成 `vpx scripts/seed.ts`。
 - **信号：** tsx 会将 `SIGINT` 和 `SIGTERM` 转换为退出码 130 和 143，并先运行 `process.on('exit')` 处理器。`vpx` 中信号会像 Node.js 一样结束脚本，因此请在 `process.on('SIGINT')` 或 `process.on('SIGTERM')` 处理器中清理资源。
 - **Node.js 版本：** `vpx` 需要 Node.js `^22.18.0 || ^24.11.0 || >=26.0.0`；tsx 也支持更旧版本。
 - **监视模式：** `tsx watch` 改为 `vpx --watch`，并支持 tsx watch 的选项（参见[监视模式](#watch-mode)）。tsconfig 修改或创建失败导入所查找的文件时，`vpx` 也会重新运行脚本；tsx watch 不会检测这些情况。
 - **Eval、REPL 和 `--check`：** `vpx --eval`、REPL 和 `vpx --check` 不会转换 TypeScript。
-- **`node --import tsx`：** 请改用 [`node --import vite-plus/register`](#using-nodejs-directly)，包括工具设置和 `NODE_OPTIONS` 中的配置。
+- **`node --import tsx`**：将它替换为 [`node --import vite-plus/register`](#using-node-js-directly)，包括工具设置和 `NODE_OPTIONS` 中的用法。
 - **其他 loader：** 将 `--import tsx` 改为 `--import vite-plus/register`。同时注册两个 TypeScript loader 会让它们争相处理相同文件。
 
 ### 从 oxnode 迁移 {#coming-from-oxnode}

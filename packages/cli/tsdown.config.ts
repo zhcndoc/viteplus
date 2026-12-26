@@ -1,11 +1,14 @@
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import lintStagedPackageJson from 'lint-staged/package.json' with { type: 'json' };
 import { defineConfig } from 'tsdown';
 
-const require = createRequire(import.meta.url);
-const lintStagedPackageJson = require('lint-staged/package.json') as { version: string };
+import { bundleSbom } from '../../scripts/bundle-sbom.ts';
+
+if (typeof lintStagedPackageJson?.version !== 'string') {
+  throw new Error('Expected lint-staged to have a package version');
+}
 
 const oxcNodeCli = fileURLToPath(new URL('../../oxc-node/packages/cli/', import.meta.url));
 
@@ -69,6 +72,7 @@ export default defineConfig([
       bin: './src/bin.ts',
       index: './src/index.ts',
       'define-config': './src/define-config.ts',
+      config: './src/load-user-config.ts',
       fmt: './src/fmt.ts',
       lint: './src/lint.ts',
       'lint-plugins': './src/lint-plugins.ts',
@@ -113,13 +117,19 @@ export default defineConfig([
         mainFields: ['module', 'main'],
       },
     },
-    plugins: [fixVersionsPathPlugin, inlineLintStagedVersionPlugin, vendoredWatcherPlugin],
+    plugins: [
+      fixVersionsPathPlugin,
+      inlineLintStagedVersionPlugin,
+      vendoredWatcherPlugin,
+      bundleSbom('cli'),
+    ],
   },
 
   // `vpx <script>` `--require` preload. CommonJS, so it loads before any user
   // `--require` without going through `require(esm)`; see src/script-preload.ts.
   {
     name: 'script-preload',
+    plugins: [bundleSbom('cli-preload')],
     entry: {
       'script-preload': './src/script-preload.ts',
     },
@@ -140,6 +150,7 @@ export default defineConfig([
   // verified release asset without installing npm dependencies.
   {
     name: 'sync-versions',
+    plugins: [bundleSbom('cli-sync-versions')],
     entry: {
       'sync-versions/bin': './src/sync-versions/bin.ts',
     },
@@ -161,6 +172,7 @@ export default defineConfig([
   // CJS — dual-format entries
   {
     name: 'cli-cjs',
+    plugins: [bundleSbom('cli-cjs')],
     entry: {
       'define-config': './src/define-config.ts',
       index: './src/index.cts',

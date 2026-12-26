@@ -68,14 +68,14 @@ vp 不会输出任何错误或指导信息，并且服务器会暴露整个仓�
 
 以下示例中始终使用的工作区：
 
-```text
+```
 acme/
 ├── pnpm-workspace.yaml
 ├── vite.config.ts
-├── apps/web          (Vite 应用)
-├── apps/admin        (Vite 应用)
-├── packages/ui       (库)
-└── packages/utils    (库)
+├── apps/web          (Vite app)
+├── apps/admin        (Vite app)
+├── packages/ui       (library)
+└── packages/utils    (library)
 ```
 
 ### 1. `-C`：在其他目录中运行任意 vp 命令
@@ -272,12 +272,11 @@ vp -C <dir> <cmd> [args...]  ===  cd <dir> && vp <cmd> [args...]
 
 子进程的生成工作目录是 `<dir>`，因此配置查找、`.env` 加载、配置和插件中的 `process.cwd()` 读取，以及相对 CLI 参数的行为，都与用户执行 `cd` 后的效果一致。POSIX `PWD` 环境变量也会被刷新（入口点和重新定位到目标目录的交互式询问工具都会刷新），因此读取 `process.env.PWD` 的代码与 `cd` 形式保持一致。两个入口点都会在启动时通过修改自身进程的 cwd 来应用 `-C`，并且发生在任何参数规范化、选择器或命令逻辑运行之前，这与从 `<dir>` 启动没有区别：全局二进制在 `main` 中第一时间消费该选项（因此命令别名、无命令选择器，以及读取进程 cwd 的进程内辅助函数都涵盖在内），本地 `vp` 二进制也会在分发之前执行相同操作。
 
-全局二进制还会从 `<dir>` 解析本地 `vite-plus` 安装，与 `cd` 后的行为完全一致；通过包自身的 `vp` 二进制时，执行中的 CLI 已经被选定，因此这里的不变量假定每个工作区只有一个 Vite+ 版本（受支持的 monorepo 模型）。隐式 `-C` 形式（选择器、自动选择、`defaultPackage`）会在已选定的 CLI 中运行，并基于相同假设：生成的工具进程获得目标目录的 cwd 和 `PWD`，但执行中的 CLI 及其运行时是在调用目录解析的。在同一个工作区中二者一致；带有自身 Vite+ 安装或运行时固定版本的 `defaultPackage` 目标，目前由调用 CLI 解析（完整的重新委托将在后续工作中跟进）。
+全局二进制文件也会从 `<dir>` 解析本地安装的 `vite-plus`，与 `cd` 的行为完全一致；通过包自带的 `vp` 可执行文件运行时，要执行的 CLI 已经选定，因此此时这一约定假定每个工作区只使用一个 Vite+ 版本（受支持的 monorepo 模型）。`vp run` 对任务脚本也遵守这一约定：无论是否带有 `-C <dir>`，任务内置命令都会在 `<dir>` 或任务目录解析出的 `vite-plus` 中运行，即使 pnpm 为使用其他对等依赖版本的包单独安装了一个实例也是如此。随后两种写法都会在子进程 `vp` 中运行命令，因此任务 `PATH` 中的全局 CLI 也会为 `<dir>` 选择 Node.js 运行时。例外是从根目录选择目标的不带参数的应用命令，下文会介绍。隐式 `-C` 形式（选择器、自动选择、`defaultPackage`）通过全局二进制文件获得相同的解析结果。它先选择目标，再选择本地安装的 `vite-plus`、托管的 Node.js 运行时和工具路径，然后按 `vp -C <dir> <cmd>` 的方式运行命令。通过包自带的 `vp` 可执行文件时，所选工具会获得目标的当前工作目录和 `PWD`，但仍在先前选定的 CLI 和运行时中运行，即使是 `vp run` 为 `"dev": "vp dev"` 这样的根脚本启动该可执行文件也是如此。
 
 ### 入口点和版本假设
 
-- `-C` 由全局二进制和本地二进制共同解析；选择器和 `defaultPackage` 位于本地 CLI 的 NAPI 绑定（`execute_direct_subcommand`）中，每个入口点都会执行该绑定。在根目录执行裸 `vp dev` 主要是全局 CLI 的使用场景，但根级 `"dev": "vp dev"` 脚本也会经过相同逻辑。
-- 在 1.0 版本之前，假定全局 CLI 和任何本地安装都会提供此功能；不规定与旧版 CLI 进行版本协商。在非工作区结构中，根目录没有本地安装，因此整个过程由内置 CLI 执行，在此假设下两者等价。
+- 全局二进制文件和本地可执行文件都会解析 `-C`。两者都通过 `crates/vp_app_target` 实现选择器和 `defaultPackage`。对于没有 `-C` 的无参数应用命令，全局二进制文件自行选择目标，并在委托时设置 `VP_EXPLICIT_CHDIR=1`，本地 CLI 就不会再次选择。运行包自带的 `vp` 可执行文件时，例如从根目录的 `"dev": "vp dev"` 脚本运行时，由本地 CLI 的 NAPI 绑定（`execute_direct_subcommand`）选择目标。
 
 ### 选择器内容
 
@@ -299,7 +298,7 @@ The `dev`, `build`, and `preview` commands use the same root intent signals. The
 Member-package signals are used only for ranking and single-member auto-select. They never hide a member. Vite+ checks each member directory. It does not execute the config, and parent directories do not count.
 
 | 命令                     | 当包满足以下条件时，认为其可能可运行                                                                                                                                                                                                            |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dev` / `build` / `preview` | 其目录直接包含 Vite 的某个配置文件名（`vite.config.{js,mjs,ts,cjs,mts,cts}`，即 Vite 探测的完整列表），**或**包根目录存在 `index.html`（Vite 的默认应用入口）                                   |
 | `pack`                      | 其 `vite.config.*` 显式声明了 `pack` 块（通过静态提取读取；没有 `pack` 的配置，以及仅可能通过展开运算符包含它的配置，都不计入），**或**存在 `src/index.ts`（tsdown 唯一的默认入口） |
 
@@ -353,7 +352,7 @@ No upstream Vite or tsdown changes are required.
 
 - `crates/vp_global_cli/src/main.rs` / `cli.rs`: parse the global `-C <dir>`, resolve the local install from `<dir>`, and delegate with `<dir>` as the effective cwd. Preserve an explicit-target marker for the local CLI.
 - `packages/cli/src/bin.ts`: parse `-C` for direct local invocations and pass the explicit-target marker to the binding.
-- `packages/cli/binding/src/cli/app_target.rs` / `mod.rs`: apply the exact-bare command resolution order. Skip target selection when `-C` or a subcommand argument is present.
+- `crates/vp_app_target`：对不带任何参数的命令应用相应的解析顺序。全局 CLI（`crates/vp_global_cli/src/commands/delegate.rs`）和绑定（`packages/cli/binding/src/cli/mod.rs`）会调用它，在存在 `-C` 或子命令参数时跳过目标选择。
 - `packages/cli/binding/src/cli/execution.rs`: spawn the child with cwd set to the target directory.
 - Picker: reuse `vt_select` and `vt_workspace`, both already dependencies via the `vt` crates.
 - `defaultPackage`: extend the `VitePlusConfigLoader` static extraction the same way `run` config is loaded, and add `defaultPackage?: string` to `packages/cli/src/define-config.ts`.

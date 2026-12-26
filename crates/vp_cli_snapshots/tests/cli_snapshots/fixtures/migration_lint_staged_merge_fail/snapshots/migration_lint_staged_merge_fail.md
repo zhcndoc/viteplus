@@ -1,27 +1,26 @@
-# 迁移_lint_staged_合并失败。
+# migration_lint_staged_merge_fail
 
 ## `git init`
 
 
 ## `vp migrate --no-interactive`
 
-应优雅地处理合并失败
+should handle merge failure gracefully
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移到 Vite+ <版本>
-• Node <版本>  pnpm <版本>
-• Git hooks 已配置
-! 警告：
-  - 将暂存的配置合并到 vite.config.ts 失败
-→ 手动后续操作：
-  - 请手动将暂存的配置添加到 vite.config.ts，参见 https://viteplus.dev/guide/migrate#lint-staged
+◇ Migrated . to Vite+ <version>
+• Node <version>  pnpm <version>
+! Warnings:
+  - Failed to merge staged config into vite.config.ts
+→ Manual follow-up:
+  - Please add staged config to vite.config.ts manually, see https://viteplus.dev/guide/migrate#lint-staged
 ```
 
 ## `vpt print-file package.json`
 
-合并失败时应保留 lint-staged 配置
+lint-staged config should be preserved when merge fails
 
 ```
 {
@@ -33,16 +32,13 @@ VITE+ - Web 的统一工具链
   },
   "lint-staged": {
     "*.css": "stylelint --fix"
-  },
-  "scripts": {
-    "prepare": "vp config"
   }
 }
 ```
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-检查 pnpm-workspace.yaml 是否包含 overrides 和 catalog
+check pnpm-workspace.yaml has overrides and catalog
 
 ```
 catalog:
@@ -54,7 +50,7 @@ overrides:
 
 ## `vpt print-file vite.config.ts`
 
-vite 配置应保持不变（合并失败）
+vite config should be unchanged (merge failed)
 
 ```
 const config = { plugins: [] };
@@ -63,7 +59,7 @@ module.exports = config;
 
 ## `vpt stat-file .vite-hooks/pre-commit --assert-not file`
 
-合并失败时没有 pre-commit 钩子
+no pre-commit hook when merge fails
 
 ```
 .vite-hooks/pre-commit: missing

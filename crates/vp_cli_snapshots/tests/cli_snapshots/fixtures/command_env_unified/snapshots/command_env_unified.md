@@ -88,8 +88,8 @@ PM 固定会写入运行时声明旁边
     "source_path": "<workspace>/package.json",
     "project_root": "<workspace>",
     "bin_paths": {
-      "pnpm": "<home>/.vite-plus/package_manager/pnpm/<version>/pnpm/bin/pnpm",
-      "pnpx": "<home>/.vite-plus/package_manager/pnpm/<version>/pnpm/bin/pnpx"
+      "pnpm": "<home>/.vite-plus/package_manager/pnpm/.cache-v1/<version>/r-<key>/pnpm/bin/pnpm",
+      "pnpx": "<home>/.vite-plus/package_manager/pnpm/.cache-v1/<version>/r-<key>/pnpm/bin/pnpx"
     },
     "installed": false,
     "mode": "managed"
@@ -158,7 +158,6 @@ VITE+ - The Unified Toolchain for the Web
 ```
 {
   "name": "command-env-unified",
-  "private": true,
-  "devEngines": {}
+  "private": true
 }
 ```

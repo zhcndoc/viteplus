@@ -10,6 +10,8 @@
 Vite Task 会自行解析简单命令和 `&&` 链，而不会将它们交给 shell，因此它们在各个平台上的行为一致。管道符或重定向等其他 shell 语法在不同平台上的行为可能不同。
 :::
 
+<a id="overview"></a>
+
 ## 概述
 
 使用 `vp run` 执行现有的 `package.json` 脚本：
@@ -42,7 +44,11 @@ Select a task (↑/↓, Enter to run, type to search):
     test: jest
 ```
 
-启用 [shell 补全](/guide/env#shell-completion) 后，在 `vp run ` 或 `vpr ` 后按 Tab，可补全项目中的任务名称。
+启用 [Shell 补全](/guide/env#shell-completion)后，在 `vp run ` 或 `vpr ` 之后按 Tab，即可查看 `package.json` 中的脚本名称以及 Vite+ 无须运行项目代码就能从 `run.tasks` 读取的任务。
+
+Vite+ 会分别检查各个任务。如果某条命令依赖变量，其他使用字面量命令的任务仍能显示。要查看包括动态生成任务在内的完整列表，请运行 `vp run`，不带任务名。
+
+<a id="built-in-commands-vs-scripts"></a>
 
 ## 内置命令与脚本
 
@@ -59,6 +65,17 @@ Select a task (↑/↓, Enter to run, type to search):
 
 如果项目定义了相应的脚本或任务，请使用 `vp run <name>` 运行它。例如，对于 `"dev": "astro dev"` 脚本，`vp run dev` 会启动 Astro，而 `vp dev` 会忽略该脚本并启动 Vite。
 
+## 传递参数 {#passing-arguments}
+
+将运行器选项放在任务名**之前**，任务参数放在任务名**之后**：
+
+```bash
+vp run --dry-run build    # Preview the build without running it
+vp run test --runInBand   # Pass --runInBand to the Jest script above
+```
+
+与 [`vp create`](/guide/create#template-options) 不同，`vp run` 无须在任务名后添加 `--` 分隔符。如果写成 `vp run test -- --runInBand`，脚本就会同时收到 `--` 和 `--runInBand`。
+
 ## 缓存
 
 默认情况下不会缓存 `package.json` 脚本。使用 `--cache` 启用缓存：
@@ -71,6 +88,23 @@ vp run --cache build
 $ node compile-legacy-app.js
 ✓ 构建完成，用时 69 秒
 ```
+
+::: info
+启用缓存的脚本会在[受限环境](/guide/cache#environment-variables)中运行，即使缓存未命中也一样。例如，`compile-legacy-app.js` 无法读取 Shell 中的 `MARKET`。
+
+如果 `MARKET` 会影响输出，请保留 `build` 脚本，并在 `vite.config.ts` 的 [`run.tasks`](/config/run#run-tasks) 下添加一个不同名的任务：
+
+```ts [vite.config.ts]
+buildCached: {
+  command: 'node compile-legacy-app.js',
+  cache: { env: ['MARKET'] },
+},
+```
+
+改为运行 `vp run buildCached`。[`cache.env`](/config/run#cache-env) 会将 `MARKET` 传给命令，并将它的值计入缓存键。
+
+对于 `vp build`，[协作式跟踪](/guide/automatic-data-tracking#cooperative-tracking)会将 `VITE_*` 变量计入缓存键，但不会让它们在 `process.env` 中可用。请在任务的 `cache.env` 中列出 Vite 配置或插件直接从 `process.env` 读取的所有 `VITE_*` 变量。例如，如果配置读取了 `process.env.VITE_BASE_URL`，请添加 `VITE_BASE_URL`。配置为 `vp pack` 读取的 `VITE_PACK_*` 变量也遵循相同规则。
+:::
 
 如果没有变化，下次运行时输出会从缓存中重放：
 
@@ -177,6 +211,8 @@ vp run @my/app#build
 ```
 
 工作区包的顺序基于各包 `package.json` 中声明的常规单体仓库依赖关系图。换句话说，当 Vite+ 提及包依赖时，指的是工作区包之间的常规 `dependencies` 关系，而不是与任务运行器相关的独立图谱。
+
+<a id="recursive-r"></a>
 
 ### 递归（`-r`）
 
@@ -372,8 +408,8 @@ vp run --dry-run -r build
 
 `--json` 会输出 JSON 而非文本，方便脚本和代理使用：
 
-- 单独使用 `vp run --json`（不带任务或其他标志）时，会列出工作区中的所有包和任务，解析每项任务的 `dependsOn`，但不会运行任务。参见[任务图 schema](https://github.com/voidzero-dev/vite-task/blob/cb1ea8d214b26a0f3ca2b2ef3b6bc471b18ffacb/crates/vt/schemas/task-graph.json)。
-- `vp run --dry-run --json build` 会输出运行计划：将运行的任务、各任务依赖的任务、每个步骤的命令，以及每个步骤是否会命中缓存。指定任务时，`--json` 只能与 `--dry-run` 一起使用。参见[运行计划 schema](https://github.com/voidzero-dev/vite-task/blob/cb1ea8d214b26a0f3ca2b2ef3b6bc471b18ffacb/crates/vt/schemas/run-plan.json)。
+- 不带任务名和其他选项运行 `vp run --json` 时，会打印工作区中的所有包和任务，包括各任务解析后的 `dependsOn` 和 `source`。`run.tasks` 中的任务来源为 `config`，`package.json` 脚本的来源为 `script`。此命令不运行任何任务。参见[任务图模式](https://github.com/voidzero-dev/vite-task/blob/e551e4071492ff8558eed5aa3e86c9b61c64a0dc/crates/vt/schemas/task-graph.json)。
+- `vp run --dry-run --json build` 打印本次运行的计划，包括将运行的每个任务、各任务等待的其他任务、每一步的命令，以及各步骤是否会命中缓存。指定任务时，`--json` 必须与 `--dry-run` 一起使用。参见[运行计划模式](https://github.com/voidzero-dev/vite-task/blob/e551e4071492ff8558eed5aa3e86c9b61c64a0dc/crates/vt/schemas/run-plan.json)。
 
 添加 `-v` 或 `-vv` 可查看更多详情：
 
@@ -381,6 +417,36 @@ vp run --dry-run -r build
 - `--dry-run --json` 与 `-vv` 一起使用时，会在每个步骤中添加 `baseline.fingerprint` 和 `baseline.outputs`：前者是缓存运行记录的输入，后者是缓存命中时会恢复的输出。
 
 请将这些标志放在任务名称之前。任务名称之后的内容会传给任务。
+
+## 在 DevTools 中检查任务 {#inspect-tasks-in-devtools}
+
+[Vite DevTools](https://devtools.vite.dev/vite-task/) 显示任务图、每个任务的运行计划和每次缓存未命中的原因。它通过 `vp run --dry-run --json` 生成计划，因此无须启动 Vite 开发服务器。
+
+在项目中安装 DevTools 软件包：
+
+```bash
+vp add -D @vitejs/devtools @vitejs/devtools-vite-task
+```
+
+然后启动 DevTools：
+
+```bash
+vp exec vite-devtools
+```
+
+```
+⬢ Vite DevTools started at http://localhost:9999
+```
+
+打开 URL，在停靠栏中选择 **Vite Task**。
+
+::: tip
+添加 [`@vitejs/devtools-oxc`](https://devtools.vite.dev/oxc/) 即可在同一套 DevTools 中检查 `vp lint` 和 `vp fmt` 的结果。
+:::
+
+::: info
+请将这些包安装为项目依赖。DevTools 从项目的 `node_modules` 加载集成并运行项目本地的 `vp`，因此 `vp dlx` 找不到 `@vitejs/devtools-vite-task`。请为所有 `@vitejs/devtools*` 包使用同一版本。
+:::
 
 ## 并发
 
@@ -409,6 +475,18 @@ vp run -r --parallel dev
 ```bash
 vp run -r --parallel --concurrency-limit 4 dev
 ```
+
+## 失败处理 {#failures}
+
+默认情况下，任一任务失败就会停止本次运行，`vp run` 会终止仍在运行的任务，不再启动新任务。传入 `--no-bail` 可让其他任务继续运行：
+
+```bash
+vp run -r --no-bail test
+```
+
+使用 `--no-bail` 时，依赖失败任务的任务不会运行，成功任务的结果会缓存。其余任务结束后，`vp run` 仍会以非零状态退出。
+
+若要在不传选项的情况下让其他任务在失败后继续运行，请设置 `VP_RUN_BAIL=false`，或在工作区根目录的 `vite.config.ts` 中设置 [`run.bail: false`](/config/run#run-bail)。传入 `--bail` 可恢复在首次失败时停止的行为。命令行选项优先于 `VP_RUN_BAIL`，后者优先于 `run.bail`。
 
 ## 附加参数
 

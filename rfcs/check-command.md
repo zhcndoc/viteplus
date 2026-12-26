@@ -30,38 +30,43 @@ vp fmt && vp lint --type-aware && vp run -r test && vp run -r build
 ## 命令语法
 
 ```bash
-# 运行所有快速检查（fmt --check + lint --type-aware --type-check）
+# Run all fast checks (fmt --check + lint --type-aware --type-check)
 vp check
 
-# 自动修复格式和 lint 问题
+# Auto-fix format and lint issues
 vp check --fix
-vp check --fix --no-lint    # 仅修复格式
+vp check --fix --no-lint    # Skip lint rules; configured type checks still run
 
-# 禁用特定检查
+# Disable specific checks
 vp check --no-fmt
 vp check --no-lint
-vp check --no-type-aware
-vp check --no-type-check
 ```
 
 ### 选项
 
 | 标志                               | 默认值 | 描述                                             |
-| ---------------------------------- | ------- | ------------------------------------------------------- |
-| `--fix`                            | OFF     | 自动修复格式和 lint 问题                         |
-| `--fmt` / `--no-fmt`               | ON      | 运行格式校验（`vp fmt --check`）                     |
-| `--lint` / `--no-lint`             | ON      | 运行 lint 校验（`vp lint`）                              |
-| `--type-aware` / `--no-type-aware` | ON      | 启用基于类型信息的 lint 规则（oxlint `--type-aware`）    |
-| `--type-check` / `--no-type-check` | ON      | 启用 TypeScript 类型检查（oxlint `--type-check`） |
-| `--no-error-on-unmatched-pattern`  | OFF     | 当模式未匹配时不要以错误退出        |
+| --------------------------------- | ------- | --------------------------------------------------------- |
+| `--fix` | 关闭 | 自动修复格式和 lint 问题 |
+| `--no-fmt` | 关闭 | 跳过格式化 |
+| `--no-lint` | 关闭 | 跳过 lint 规则，保留已配置的 TypeScript 诊断 |
+| `--quiet` | 关闭 | 仅报告错误，不报告警告 |
+| `--deny-warnings` | 关闭 | 将 lint 警告视为错误 |
+| `--no-error-on-unmatched-pattern` | 关闭 | 没有匹配的文件时不报错 |
 
-**标志依赖：** `--type-check` 要求 `--type-aware` 作为前置条件。
+类型感知规则和 TypeScript 诊断遵循 `vite.config.ts` 中的 `lint.options`。`vp create` 和 `vp migrate` 默认启用这两项设置：
 
-- `--type-aware` 启用使用类型信息的 lint 规则（例如 `no-floating-promises`）
-- `--type-check` 启用实验性的 TypeScript 编译器级类型检查（需要 type-aware）
-- 如果设置了 `--no-type-aware`，则 `--type-check` 也会被隐式禁用
+```ts
+export default {
+  lint: {
+    options: {
+      typeAware: true,
+      typeCheck: true,
+    },
+  },
+};
+```
 
-在 `vp check` 中默认启用两者，以提供全面的静态分析。
+`typeAware` 启用需要类型信息的规则，例如 `typescript/no-floating-promises`。`typeCheck` 还会启用 TypeScript 编译器诊断。可在配置中将任一选项设为 `false` 来禁用它。`vp check` 不提供 `--no-type-aware` 或 `--no-type-check` 标志。
 
 ### 文件路径参数
 
@@ -93,8 +98,8 @@ lint-staged 会自动追加暂存的文件路径，因此 `vp check --fix` 例�
 命令将 **按顺序** 运行，并采用 fail-fast 语义：
 
 ```
-1. vp fmt --check                          (校验格式，不自动修复)
-2. vp lint --type-aware --type-check       (lint + 类型检查)
+1. vp fmt --check                          (verify formatting, don't auto-fix)
+2. vp lint                               (lint + configured type checking)
 ```
 
 任一步骤失败，`vp check` 都会立即以非零退出码退出。
@@ -112,9 +117,9 @@ pass: 在 150 个文件中未发现警告、lint 错误或类型错误（452ms�
 
 - 不要打印被委托的命令，例如 `vp fmt --check` 或 `vp lint --type-aware --type-check`
 - 每个阶段在成功完成后只打印一行 `pass:`
-- 仅当启用 `--type-check` 时，才在 lint 成功行中提及类型检查
+- 仅在启用 `lint.options.typeCheck` 时，才在 lint 成功信息中提及类型检查
 - 失败时，先打印可读的 `error:` 行，然后输出原始诊断信息，再输出一个空行，最后给出一句最终的总结句
-- 将 `vp check --no-fmt --no-lint` 视为错误，而不是静默成功
+- 使用 `--no-fmt --no-lint` 时，仅运行已配置的 TypeScript 诊断。如果没有任何检查处于启用状态，则报告错误。
 
 示例失败输出：
 
@@ -180,38 +185,55 @@ Commands::Check { args } => commands::delegate::execute(cwd, "check", &args).awa
 
 ### NAPI 绑定
 
-在 `packages/cli/binding/src/cli.rs` 的 `SynthesizableSubcommand` 中定义 `Check` 变体。检查命令的编排逻辑位于独立模块 `packages/cli/binding/src/check/`，遵循与 `exec/` 相同的“每个命令一个目录”的模式：
+`packages/cli/binding/src/cli/types.rs` 的 `SynthesizableSubcommand` 中定义了 `Check` 变体。check 命令的编排逻辑位于独立模块 `packages/cli/binding/src/check/` 中，沿用 `exec/` 每个命令一个目录的模式：
 
 - `check/mod.rs` — `execute_check()` 编排（按顺序运行 fmt + lint，处理 `--fix` 重新格式化）
 - `check/analysis.rs` — 输出分析类型（`CheckSummary`、`LintMessageKind` 等）、解析器与格式化辅助函数
 
-检查模块会复用 `cli.rs` 中的 `SubcommandResolver` 和 `resolve_and_capture_output` 来解析并运行底层的 fmt/lint 命令。
+check 模块复用 `cli/resolver.rs` 和 `cli/execution.rs` 中的 `SubcommandResolver` 和 `resolve_and_capture_output` 来解析并运行底层 fmt/lint 命令。
 
 ### TypeScript 侧
 
-不需要新增解析器——`vp check` 复用现有的 `resolve-lint.ts` 和 `resolve-fmt.ts`。
+`vp check` 复用 `resolve-lint.ts` 和 `resolve-fmt.ts`。
+
+<a id="type-aware-backend"></a>
+
+### 类型感知后端
+
+有关设计理由、依赖变更和兼容性考量，请参阅[后端替换 RFC](./tsrs-lint-backend.md)。
+
+Vite+ 内置 `tsrs`，它是 TypeScript 7 编译器的 Rust 移植版。`resolve-lint.ts` 选择内置的 `tsrs` 包，并通过 `OXLINT_TSGOLINT_PATH` 将其 `bin/tsrs-lint` 启动器传给 Oxlint。`vp lint` 和 `vp check` 使用同一个解析器。用户无需为默认后端设置环境变量。
+
+启用 TypeScript 诊断后，此版本仅针对应用路径和忽略模式后由 Oxlint 选中的文件报告文件级错误。程序中的其他文件仍提供类型信息。对于不属于已发现的任何 tsconfig 的选中文件，则使用带有后备编译器选项的推断程序。
+
+显式设置的 `OXLINT_TSGOLINT_PATH` 优先于解析器的默认值。由于 Oxlint 使用该环境变量选择类型感知后端，因此保留原名。
+
+锁定的 tsrs 版本为 Vite+ 支持的所有平台提供了原生包，包括 Windows ARM64。所有平台都无需回退到 Go 实现。
+
+切换后端时会保留现有的格式化阶段、lint 配置和失败处理方式。
 
 ### 关键文件
 
 1. `crates/vp_global_cli/src/cli.rs` — `Check` 命令变体及路由
-2. `packages/cli/binding/src/cli.rs` — `SynthesizableSubcommand::Check` 定义，委托至 `check` 模块
+2. `packages/cli/binding/src/cli/types.rs` — 定义 `SynthesizableSubcommand::Check`，委托给 `check` 模块
 3. `packages/cli/binding/src/check/mod.rs` — Check 命令编排（`execute_check`）
 4. `packages/cli/binding/src/check/analysis.rs` — 输出解析与分析类型
 
 ## CLI 帮助输出
 
 ```
-运行格式、lint 和类型检查
+Run format, lint, and type checks
 
-用法：vp check [OPTIONS]
+Usage: vp check [OPTIONS] [PATHS]...
 
-选项：
-      --fmt              运行格式校验 [default: true]
-      --lint             运行 lint 校验 [default: true]
-      --type-aware       启用类型感知的 lint [default: true]
-      --type-check       启用 TypeScript 类型检查 [default: true]
-      --no-error-on-unmatched-pattern  当没有文件匹配时不要以错误退出
-  -h, --help             打印帮助
+Options:
+      --fix              Auto-fix format and lint issues
+      --quiet            Report errors without warnings
+      --deny-warnings    Treat lint warnings as errors
+      --no-fmt           Skip format check
+      --no-lint          Skip lint rules; retain configured type checks
+      --no-error-on-unmatched-pattern  Do not exit with error when no files match
+  -h, --help             Print help
 ```
 
 ## 与现有命令的关系
@@ -261,16 +283,15 @@ pass: 在 2 个文件中未发现警告或 lint 错误（452ms，16 个线程）
 
 检查命令的缓存指纹包含：
 
-- **环境变量：** `OXLINT_TSGOLINT_PATH`（影响 lint 行为）
+- **环境变量：** `OXLINT_TSGOLINT_PATH`（显式覆盖后端会影响 lint 行为）
 - **输入文件：** 通过 fspy 自动跟踪，排除：
-  - `node_modules/.vite-temp/**` — 配置编译缓存（由 `vp` CLI 子进程读取+写入）
   - `node_modules/.vite/task-cache/**` — 每次运行后会变化的任务运行器状态文件
 
-这些排除项由 `check_cache_inputs()` 在 `cli.rs` 中定义。
+这些排除项由 `packages/cli/binding/src/cli/resolver.rs` 中的 `check_cache_inputs()` 定义。
 
 ### 与 `vp fmt` / `vp lint` 的不同点
 
-当 `vp fmt` 或 `vp lint` 出现在任务脚本中时，命令处理器会将它们解析为各自的底层二进制文件（例如 `node path/to/oxfmt.mjs`）。`vp check` 命令不同——它作为一个完整的 `vp check` 子进程运行，因为它是一个组合命令，会在内部编排 fmt 和 lint。 这意味着 fspy 会跟踪 `vp` CLI 进程本身，因此需要对 `.vite-temp` 和 `.vite/task-cache` 进行上述排除。
+任务脚本中出现 `vp fmt` 或 `vp lint` 时，命令处理程序会将其解析为底层二进制文件（例如 `node path/to/oxfmt.mjs`）。`vp check` 命令有所不同，它是一个在内部编排 fmt 和 lint 的复合命令，因此会以完整的 `vp check` 子进程运行。这意味着 fspy 会跟踪 `vp` CLI 进程本身，因此需要排除 `.vite/task-cache`。
 
 ## 与其他工具的对比
 
@@ -281,30 +302,18 @@ pass: 在 2 个文件中未发现警告或 lint 错误（452ms，16 个线程）
 | **`biome check`** | **格式化 + lint（最接近的对应）** |
 | `deno check`      | 仅进行类型检查                 |
 
-## 快照测试（Snap Tests）
+## 快照测试
 
-```
-packages/cli/snap-tests/check-basic/
-  package.json
-  steps.json     # { "steps": [{ "command": "vp check" }] }
-  src/index.ts   # 清理后的文件，能够通过所有检查
-  snap.txt
+CLI 用例位于 `crates/vp_cli_snapshots/tests/cli_snapshots/fixtures/` 中。每个用例都使用 `snapshots.toml` 和一份已记录的 Markdown 快照。
 
-packages/cli/snap-tests/check-fmt-fail/
-  package.json
-  steps.json     # { "steps": [{ "command": "vp check" }] }
-  src/index.ts   # 格式不良的文件
-  snap.txt       # 显示 fmt --check 失败；lint 不会运行（快速失败）
+| 测试夹具 | 覆盖范围 |
+| ------------------------- | ------------------------------------------------------ |
+| `check_pass_typecheck` | 格式化、lint 和已配置的类型检查 |
+| `check_fmt_fail` | 格式化失败时停止执行命令 |
+| `check_no_fmt` | 仅运行 lint，不进行格式化 |
+| `check_no_lint_typecheck` | 仅检查类型，不运行 lint 规则 |
+| `check_oxlint_env` | 显式指定的后端路径覆盖内置默认值 |
+| `check_cache_enabled` | 第二次运行 `vp run check` 时重放缓存的输出 |
+| `oxlint_typeaware` | 类型感知任务缓存会跟踪导入的类型文件 |
 
-packages/cli/snap-tests/check-no-fmt/
-  package.json
-  steps.json     # { "steps": [{ "command": "vp check --no-fmt" }] }
-  snap.txt       # 仅运行 lint
-
-packages/cli/snap-tests/check-cache-enabled/
-  package.json   # { "scripts": { "check": "vp check" } }
-  vite.config.ts # { run: { cache: true } }
-  steps.json     # 运行两次 vp run check，期望第二次命中缓存
-  src/index.js
-  snap.txt
-```
+按照[快照运行器说明](../crates/vp_cli_snapshots/tests/cli_snapshots/README.md)运行或更新这些用例。

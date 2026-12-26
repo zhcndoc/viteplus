@@ -12,21 +12,21 @@ Vite+ 支持提交钩子和暂存文件检查，无需额外工具。
 - `vp config` 安装分发器（未禁用时）并更新代理集成
 - `vp staged` 检查当前在 Git 中暂存的文件
 
-如果你使用 [`vp create`](/guide/create) 或 [`vp migrate`](/guide/migrate)，Vite+ 会提示你自动为项目设置此功能。
+如果使用 [`vp create`](/guide/create) 或 [`vp migrate`](/guide/migrate)，Vite+ 会提示你自动为项目完成设置。当 `prepare` 和 `postinstall` 都没有运行 `vp config` 时，Vite+ 会在私有 Yarn 2+ 项目的 `postinstall` 中添加 `vp config || true`，其他项目则在 `prepare` 中添加 `vp config`。
 
 ### 快速开始
 
 ```bash
-# 安装或刷新分发器
+# Install or refresh the dispatcher
 vp hooks enable
 
-# 检查此克隆中的活动配置
+# Check what is active in this clone
 vp hooks status
 
-# 在此克隆中关闭钩子（执行 npm install / prepare 后仍然有效）
+# Turn hooks off in this clone (survives dependency installs)
 vp hooks disable
 
-# 重新启用钩子
+# Turn them back on
 vp hooks enable
 ```
 
@@ -44,7 +44,7 @@ vp hooks status
 ```
 
 | 命令      | 行为                                                                                                                                                                                                            |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `enable`  | 在 `<hooks-dir>/_` 下安装或刷新生成的分发器，并设置 `core.hooksPath`。清除之前的禁用偏好设置。                                                                                  |
 | `disable` | 拆除分发器（当 `core.hooksPath` 指向 Vite+ 时取消设置，移除 `<hooks-dir>/_`），并将禁用决定持久化到本地 git 配置中，以便 `vp config` / 生命周期脚本不再重新安装它。 |
 | `status`  | 显示偏好设置、`core.hooksPath`、分发器是否存在以及项目自有的钩子脚本。                                                                                                                            |
@@ -61,6 +61,8 @@ vp hooks status
 
 `disable` / `enable` **不会**删除项目自有的钩子脚本（例如 `.vite-hooks/pre-commit`）、`vite.config.ts` 中的 `staged` 配置块，或调用 `vp config` 的生命周期脚本。
 
+`.vite-hooks/` 下支持的项目钩子包括 `pre-commit`、`commit-msg`、`prepare-commit-msg`、`post-commit`、`pre-push`、`pre-merge-commit`、`pre-rebase`、`post-checkout`、`post-merge` 和 `post-rewrite`。每个钩子脚本都通过 `sh -e` 运行，并接收 Git 传递的所有钩子参数（`$1`、`"$@"`），因此 Husky v9 的 `commit-msg` 等钩子可原样迁移。
+
 ### `vp config`
 
 `vp config` 为当前项目配置 Vite+。它会安装生成的 Git 钩子分发器（除非已使用 `vp hooks disable` 禁用钩子），还可以处理相关的项目集成，例如代理设置。钩子目录默认为 `.vite-hooks`，或者是此克隆中上次由 `vp hooks` / `vp config` 使用的目录：
@@ -76,7 +78,23 @@ vp config --no-agent
 
 如果 `core.hooksPath` 指向其他钩子目录，`vp config` 会跳过调度器安装，以保留现有设置。运行 `vp hooks status` 检查当前配置。
 
+从 Husky 迁移后，已有克隆的本地 `core.hooksPath` 可能仍为 `.husky` 或 `.husky/_`。只有在旧目录不存在或为空、未留下任何 Husky 钩子文件、Vite+ 钩子目录中有钩子脚本，且仓库及上级包的清单均不再声明 Husky 依赖、配置或脚本时，`vp config` 和 `vp hooks enable` 才会自动替换这一过时设置。
+
+如果旧文件仍在，两条命令都会保留配置，并报告迁移后的 Vite+ 钩子尚未启用。这也包括拉取迁移提交后已有克隆中残留的、未经修改的 Husky 生成文件。`vp hooks enable --replace-husky` 要求先从 `package.json` 中移除 `husky`（依赖、配置和脚本），且 `.vite-hooks/` 下至少有一个受支持的钩子文件，否则会跳过操作，不更改 `core.hooksPath`。满足这些前提条件后，可以显式切换当前克隆：
+
+```bash
+vp hooks enable --replace-husky
+# If your migrated hooks use a custom directory:
+vp hooks enable --replace-husky --hooks-dir .custom-hooks
+```
+
+该显式选项会更改 `core.hooksPath` 并保留旧文件。**切换后，旧目录中的钩子将不再运行。**替换提示会说明这一变化。请勿将 `--replace-husky` 添加到 `prepare` 或其他生命周期脚本中，这是仅针对当前克隆的一次性选择。
+
+自动替换和显式替换都会保留全局及工作树作用域的钩子设置，并拒绝不安全的路径。如果注册了多个工作树，就会跳过替换，因为它们共享本地 Git 配置，其他检出目录可能仍在使用 Husky。即使使用 `--replace-husky`，`VP_GIT_HOOKS=0` 和 `HUSKY=0` 等用于禁用钩子的环境变量仍然生效。
+
 你还可以设置 `VP_GIT_HOOKS=0`，以禁止从 `prepare` 或 `postinstall` 等生命周期脚本中安装钩子。
+
+如果未安装 Git，例如在 Alpine 或 `node:*-slim` 容器镜像中，`vp config` 会打印 `skip install (git command not found)`，跳过分发器并以状态码 0 退出，从而避免 `prepare` 脚本导致安装失败。在此情况下，`vp hooks enable`、`vp hooks disable` 和 `vp hooks status` 会以状态码 1 退出。
 
 项目自有的钩子脚本（例如 `.vite-hooks/pre-commit`）应提交到仓库中。`.vite-hooks/_` 下生成的分发器和 shim 会被忽略，并由 `vp config` 或 `vp hooks enable` 重新创建。这两个命令都不会创建或修改项目钩子脚本或暂存文件配置。
 
@@ -101,6 +119,23 @@ vp staged --fail-on-changes
 vp staged
 ```
 
+钩子在 Git 仓库根目录中运行。如果项目根目录是 `web/` 之类的子目录，请先切换到该目录：
+
+```sh [.vite-hooks/pre-commit]
+cd web
+vp staged
+```
+
+在只有 `web/` 定义了 `staged` 的工作区中，请改用 `vp staged --cwd web`。
+
+#### 在不提交的情况下测试钩子 {#testing-hooks-without-committing}
+
+```bash
+vp staged                                # test staged-file rules directly
+git hook run pre-commit                  # run the installed pre-commit hook
+git hook run commit-msg -- /tmp/msg.txt  # run commit-msg against a message file
+```
+
 ## 配置
 
 在 `vite.config.ts` 的 `staged` 块中定义暂存文件检查：
@@ -115,7 +150,11 @@ export default defineConfig({
 });
 ```
 
-这是 Vite+ 的默认方式，在大多数项目中应替代单独的 `lint-staged` 配置。当你在执行 `vp create` 时选择启用钩子，Vite+ 会同时生成此配置和相应的 pre-commit 钩子。在执行 `vp migrate` 时，会保留现有的钩子策略，并且只有在未找到现有钩子策略时才引入默认配置。由于 `vp staged` 从 `vite.config.ts` 读取配置，你的暂存文件检查会与 lint、格式化、测试、构建和任务运行器配置保持在同一位置。
+如果在 `vp create` 期间选择启用钩子，Vite+ 会生成此配置及对应的 pre-commit 钩子。`vp migrate` 仅在项目没有现有钩子策略时才添加默认设置。
+
+如果你[从 Husky 迁移](./migrate.md#git-hook-tools)，请将 `lint-staged` 的规则复制到 `staged` 中，并将 pre-commit 钩子改为 `vp staged`。确认 `vp hooks status` 报告的是新钩子目录，并且 `git hook run pre-commit` 和其他迁移后的钩子都能通过。然后移除 `.husky/`、`lint-staged` 依赖及其旧配置（`.lintstagedrc*`、`lint-staged.config.*` 或 `package.json` 中的 `lint-staged` 字段）。
+
+`vp staged` 会尽可能在不对配置求值的情况下读取字面量命令。对于动态规则，它会运行配置函数，并将任务函数传给 `lint-staged`。两种情况下都会跳过 Vite 插件钩子。如果规则由插件提供，请将其移到导出的 [`staged` 块](/config/staged)中。设置 `VP_SKIP_STATIC_CONFIG=1` 可强制对配置求值，但不会启用插件钩子。
 
 ## 在特定环境中禁用钩子
 
@@ -146,9 +185,19 @@ export VP_GIT_HOOKS=0
 
 由于钩子本身会读取此文件，即使执行提交的进程没有继承你的 shell 环境，它也能正常工作，例如由守护进程或 Web 服务器执行提交时。
 
+初始化脚本也可以通过加载 Vite+ 环境文件设置 `PATH`。如果 Node.js 仅由 Vite+ 提供，且你从不加载 Shell 配置的图形化 Git 客户端或编辑器提交代码，缺少这项设置会使钩子找不到 `node`：
+
+```sh [~/.config/vite-plus/hooks-init.sh]
+if [ -f "$HOME/.config/vite-plus/env" ]; then
+  . "$HOME/.config/vite-plus/env"
+fi
+```
+
+如果已设置 XDG_CONFIG_HOME 变量，`env` 文件位于 `$XDG_CONFIG_HOME/vite-plus` 中。如果安装在 `<VP_HOME>` 或 `~/.vite-plus` 下，该文件就在相应目录中。
+
 ## 移除提交钩子
 
-要停止在此克隆中使用 Vite+ 钩子分发器（并阻止 `prepare` / `vp config` 重新安装它）：
+要在当前克隆中停用 Vite+ 钩子分发器（并阻止 `vp config` 重新安装它）：
 
 ```bash
 vp hooks disable
@@ -177,9 +226,9 @@ vp hooks enable
 ```bash
 git config --unset core.hooksPath
 rm -rf .vite-hooks/_
-# 可选：防止 prepare/vp config 在此克隆中重新安装
+# optional: prevent vp config from reinstalling in this clone
 git config --local vp.hooks.disabled true
-# 可选：记住的钩子目录（由 enable/disable 设置）
+# optional: remembered hooks directory (set by enable/disable)
 # git config --local vp.hooks.dir .vite-hooks
 ```
 

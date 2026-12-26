@@ -3,11 +3,14 @@ import { rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { log as promptLog } from '@voidzero-dev/vite-plus-prompts';
 import { loadConfigFromFile } from 'vite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PackageManager } from '../../types/index.ts';
+import type { JsonObject } from '../../utils/json.ts';
 import {
+  getWorkspaceProjectPaths,
   injectLintTypeCheckDefaults,
   mergeViteConfigFiles,
   prepareOxlintConfigs,
@@ -20,7 +23,7 @@ import { createMigrationReport } from '../report.ts';
 describe('Oxlint JSON extends migration', () => {
   let project: string;
 
-  function write(filename: string, content: string | object) {
+  function write(filename: string, content: string | JsonObject) {
     const filenamePath = path.join(project, filename);
     fs.mkdirSync(path.dirname(filenamePath), { recursive: true });
     fs.writeFileSync(filenamePath, typeof content === 'string' ? content : JSON.stringify(content));
@@ -50,8 +53,7 @@ describe('Oxlint JSON extends migration', () => {
     }
   }
 
-  function migrateWorkspace(names = ['a', 'b']) {
-    const report = createMigrationReport();
+  function migrateWorkspace(names = ['a', 'b'], report = createMigrationReport()) {
     rewriteMonorepo(
       {
         rootDir: project,
@@ -65,10 +67,11 @@ describe('Oxlint JSON extends migration', () => {
           name: PackageManager.npm,
           installDir: project,
           binPrefix: project,
+          binPaths: {},
           packageName: 'npm',
           version: '11.0.0',
         },
-        packages: names.map((name) => ({ name, path: `packages/${name}` })),
+        packages: names.map((name) => ({ name, path: name === 'root' ? '.' : `packages/${name}` })),
       },
       true,
       true,
@@ -87,6 +90,113 @@ describe('Oxlint JSON extends migration', () => {
     // Vite removes its bundled config asynchronously. Async rm lets that finish
     // and retries Windows EPERM errors that rmSync can throw without retrying.
     await rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it('reads a sibling manifest only once across root and inherited Oxlint configs', () => {
+    createWorkspace();
+    const manifest = write('packages/b/package.json', {
+      name: 'b',
+      devDependencies: { 'eslint-plugin-demo': '1.0.0' },
+    });
+    write('.oxlintrc.json', { jsPlugins: ['eslint-plugin-demo'] });
+    write('packages/a/base.json', {});
+    write('packages/a/.oxlintrc.json', {
+      extends: ['./base.json'],
+      jsPlugins: ['eslint-plugin-demo'],
+    });
+    const packages = ['a', 'b'].map((name) => ({ name, path: `packages/${name}` }));
+    const paths = getWorkspaceProjectPaths({ rootDir: project, packages });
+    const report = createMigrationReport();
+    const reads = vi.spyOn(fs, 'readFileSync');
+    try {
+      const prepared = prepareOxlintConfigs(paths);
+      expect(prepared.installedPackageCounts).toBeUndefined();
+      mergeViteConfigFiles(project, true, report, packages, project, prepared);
+      mergeViteConfigFiles(paths[1], true, report, packages, project, prepared);
+      expect(reads.mock.calls.filter(([file]) => file === manifest)).toHaveLength(1);
+    } finally {
+      reads.mockRestore();
+    }
+    expect(report.mergedConfigCount).toBe(2);
+    expect(report.warnings).toEqual([]);
+  });
+
+  it('drops a removed root dependency even when the workspace also lists the root', async () => {
+    createWorkspace(['a']);
+    write('package.json', {
+      name: 'root',
+      private: true,
+      workspaces: ['.', 'packages/*'],
+      devDependencies: { tsdown: '0.23.0' },
+    });
+    write('.oxlintrc.json', { jsPlugins: ['tsdown'] });
+    write('packages/a/.oxlintrc.json', { jsPlugins: ['tsdown'] });
+
+    const report = migrateWorkspace(['root', 'a']);
+
+    const { lint } = await loadConfig(path.join(project, 'packages/a'));
+    expect(lint!.jsPlugins).not.toContain('tsdown');
+    expect(report.warnings).toContainEqual(expect.stringContaining('lint config: tsdown'));
+  });
+
+  it('tracks added, removed and still shared dependencies between workspace rewrites', async () => {
+    createWorkspace();
+    write('packages/a/package.json', {
+      name: 'a',
+      devDependencies: { tsdown: '0.23.0', oxfmt: '0.30.0', 'vitest-browser-svelte': '1.0.0' },
+    });
+    write('packages/b/package.json', { name: 'b', optionalDependencies: { oxfmt: '0.30.0' } });
+    write('packages/a/.oxlintrc.json', { jsPlugins: ['tsdown'] });
+    // Use tool names as plugin specifiers to observe the dependency changes made in a.
+    write('packages/b/.oxlintrc.json', { jsPlugins: ['tsdown', 'oxfmt', 'vitest'] });
+
+    migrateWorkspace();
+
+    const { lint } = await loadConfig(path.join(project, 'packages/b'));
+    expect(lint!.jsPlugins).not.toContain('tsdown');
+    expect(lint!.jsPlugins).toContain('oxfmt');
+    expect(lint!.jsPlugins).toContain('vitest');
+  });
+
+  it.each([
+    ['an unsupported rule', { rules: { camelcase: 'error' } }, 'camelcase'],
+    [
+      'a missing plugin beside an extended package config',
+      { extends: ['./packages/b/.oxlintrc.json'], jsPlugins: ['eslint-plugin-vp-missing'] },
+      'eslint-plugin-vp-missing',
+    ],
+  ])('reports %s of the workspace root once', (_name, rootConfig, removed) => {
+    createWorkspace();
+    write('.oxlintrc.json', rootConfig);
+    write('packages/b/.oxlintrc.json', { rules: { 'no-console': 'error' } });
+    const warn = vi.spyOn(promptLog, 'warn').mockImplementation(() => undefined);
+    const success = vi.spyOn(promptLog, 'success').mockImplementation(() => undefined);
+    try {
+      const report = migrateWorkspace();
+
+      expect(report.warnings).toEqual([expect.stringContaining(` ${removed}.`)]);
+      expect(report.mergedConfigCount).toBe(2);
+      expect(warn).not.toHaveBeenCalled();
+      expect(success).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      success.mockRestore();
+    }
+  });
+
+  it('keeps the converted ESLint rules when the workspace root already has a lint block', () => {
+    createWorkspace();
+    write('vite.config.mjs', 'export default { lint: { rules: { "no-alert": "error" } } };');
+    const source = write('.oxlintrc.json', { rules: { 'no-console': 'error' } });
+    const report = createMigrationReport();
+    report.eslintMigrated = true;
+
+    migrateWorkspace(['a', 'b'], report);
+
+    expect(fs.existsSync(source)).toBe(true);
+    expect(report.warnings).toEqual([
+      expect.stringContaining('already has a lint config. Merge it manually.'),
+    ]);
   });
 
   it('resolves nested JSONC paths relative to each declaring file and retains inheritance order', async () => {
@@ -168,7 +278,7 @@ describe('Oxlint JSON extends migration', () => {
       write('.oxlintrc.json', {
         extends: ['./base.json'],
         jsPlugins: ['eslint-plugin-vp-missing'],
-        rules: { 'vp-missing/custom': 'error', 'base/custom': 'warn' },
+        rules: { 'vp-missing/custom': 'error', 'base/custom': 'warn', camelcase: 'error' },
       });
       const report = createMigrationReport();
       if (shared) {
@@ -183,19 +293,130 @@ describe('Oxlint JSON extends migration', () => {
         mergeViteConfigFiles(project, true, report);
       }
 
-      expect(report.warnings).toHaveLength(1);
-      expect(report.warnings[0]).toContain('eslint-plugin-vp-missing');
+      expect(report.warnings).toEqual([
+        expect.stringContaining('eslint-plugin-vp-missing'),
+        expect.stringContaining('vp-missing/custom.'),
+        expect.stringContaining('camelcase.'),
+      ]);
       const { lint } = await loadConfig();
       const migrated = shared ? lint!.extends![0] : lint!;
       expect(migrated.jsPlugins).not.toContain('eslint-plugin-vp-missing');
       expect(migrated.rules).not.toHaveProperty('vp-missing/custom');
+      expect(migrated.rules).not.toHaveProperty('camelcase');
       expect(migrated.rules).toHaveProperty('base/custom', 'warn');
       expect(migrated.extends![0].rules).toHaveProperty('base/custom', 'error');
-      if (shared) {
-        expect((await loadConfig(path.join(project, 'packages/a'))).lint!.extends![0]).toEqual(
-          migrated,
-        );
+      const child = shared
+        ? (await loadConfig(path.join(project, 'packages/a'))).lint?.extends?.[0]
+        : undefined;
+      expect(child).toEqual(shared ? migrated : undefined);
+    },
+  );
+
+  it('keeps shared rules that need the JS plugin of a workspace package', async () => {
+    createWorkspace(['a']);
+    write('.oxlintrc.json', { rules: { 'custom/no-foo': 'error' } });
+    write('packages/a/.oxlintrc.json', {
+      extends: ['../../.oxlintrc.json'],
+      jsPlugins: ['./custom.mjs'],
+    });
+    const report = createMigrationReport();
+    const packagePath = path.join(project, 'packages/a');
+    const packages = [{ name: 'a', path: 'packages/a' }];
+    const prepared = prepareOxlintConfigs([project, packagePath]);
+
+    mergeViteConfigFiles(project, true, report, packages, project, prepared);
+    mergeViteConfigFiles(packagePath, true, report, packages, project, prepared);
+
+    expect(report.warnings).toEqual([]);
+    const { lint } = await loadConfig(packagePath);
+    expect(lint!.extends![0].rules).toHaveProperty('custom/no-foo', 'error');
+  });
+
+  it.each([
+    '{"jsPlugins":"./plugin.mjs"}',
+    '{"jsPlugins":[null]}',
+    '{"plugins":[null]}',
+    '{"plugins":"react"}',
+    '{"plugins":"react","extends":["./base.json"]}',
+  ])('preserves the invalid config %s', (config) => {
+    write('base.json', {});
+    write('.oxlintrc.json', config);
+    const report = createMigrationReport();
+
+    mergeViteConfigFiles(project, true, report);
+
+    expect(fs.readFileSync(path.join(project, '.oxlintrc.json'), 'utf8')).toBe(config);
+    expect(report.warnings).toEqual([expect.stringContaining('The original config was preserved')]);
+  });
+
+  it('sanitizes a shared config once, before its first consumer uses it', async () => {
+    createWorkspace(['a']);
+    write('packages/a/.oxlintrc.json', { extends: ['../../.oxlintrc.json'] });
+    write('.oxlintrc.json', {
+      jsPlugins: ['eslint-plugin-vp-missing'],
+      rules: { camelcase: 'error', 'no-console': 'error', 'vp-missing/custom': 'error' },
+    });
+    const packages = [{ name: 'a', path: 'packages/a' }];
+    const consumer = path.join(project, 'packages/a');
+    const prepared = prepareOxlintConfigs([project, consumer]);
+    const consumerReport = createMigrationReport();
+    const rootReport = createMigrationReport();
+
+    mergeViteConfigFiles(consumer, true, consumerReport, packages, project, prepared);
+    mergeViteConfigFiles(project, true, rootReport, packages, project, prepared);
+
+    expect(consumerReport.warnings).toEqual([
+      expect.stringContaining(' eslint-plugin-vp-missing.'),
+      expect.stringContaining(' vp-missing/custom.'),
+      expect.stringContaining(' camelcase.'),
+    ]);
+    expect(rootReport.warnings).toEqual([]);
+    for (const directory of [consumer, project]) {
+      const { lint } = await loadConfig(directory);
+      expect(lint!.extends).toEqual([{ jsPlugins: [], rules: { 'no-console': 'error' } }]);
+    }
+  });
+
+  it('does not report removed rules when the original config stays', () => {
+    write('base.json', { rules: { camelcase: 'error' } });
+    write('base.ts', '');
+    write('.oxlintrc.json', { extends: ['./base.json'], rules: { 'id-denylist-x': 'error' } });
+    const report = createMigrationReport();
+
+    mergeViteConfigFiles(project, true, report);
+
+    expect(report.warnings).toEqual([expect.stringContaining('already exists')]);
+  });
+
+  it.each([true, false])(
+    'keeps a linked plugin that no package.json lists only for a workspace package: %s',
+    async (isMember) => {
+      createWorkspace(['a']);
+      write('tools/lint/package.json', { name: 'eslint-plugin-linked' });
+      write('tools/lint/index.js', '');
+      fs.mkdirSync(path.join(project, 'node_modules'));
+      fs.symlinkSync(
+        path.join(project, 'tools/lint'),
+        path.join(project, 'node_modules/eslint-plugin-linked'),
+        'junction',
+      );
+      write('packages/a/.oxlintrc.json', {
+        jsPlugins: ['eslint-plugin-linked'],
+        rules: { 'linked/no-foo': 'error' },
+      });
+      const packages = [{ name: 'a', path: 'packages/a' }];
+      if (isMember) {
+        packages.push({ name: 'eslint-plugin-linked', path: 'tools/lint' });
       }
+      const packagePath = path.join(project, 'packages/a');
+      const report = createMigrationReport();
+
+      mergeViteConfigFiles(packagePath, true, report, packages, project);
+
+      const { lint } = await loadConfig(packagePath);
+      expect(lint!.jsPlugins!.includes('eslint-plugin-linked')).toBe(isMember);
+      expect(Object.hasOwn(lint!.rules!, 'linked/no-foo')).toBe(isMember);
+      expect(report.warnings).toHaveLength(isMember ? 0 : 2);
     },
   );
 
@@ -420,7 +641,7 @@ describe('Oxlint JSON extends migration', () => {
       createWorkspace();
       const root = write('.oxlintrc.json', { rules: { 'no-console': 'off' } });
       const shared = write('shared/lint.json', {
-        ...(extendsRoot ? { extends: [root] } : {}),
+        ...(extendsRoot ? { extends: [root] } : undefined),
         rules: { 'no-console': 'error' },
         options: { typeAware: false, typeCheck: false },
       });
@@ -441,18 +662,14 @@ describe('Oxlint JSON extends migration', () => {
         expect(lint!.rules!['no-console']).toBe('error');
         expect(lint!.options).toEqual({ typeAware: false, typeCheck: false });
         expect(fs.existsSync(path.join(directory, '.oxlintrc.json'))).toBe(false);
-        if (extendsRoot) {
-          expect(lint!.extends![0].rules!['no-console']).toBe('off');
-        }
+        expect(lint?.extends?.[0]?.rules?.['no-console']).toBe(extendsRoot ? 'off' : undefined);
       }
       expect(fs.readFileSync(shared, 'utf8')).toBe(original);
       // Removing the links leaves their target on disk, so its dependencies must remain too.
       expect(fs.existsSync(root)).toBe(extendsRoot);
-      if (extendsRoot) {
-        expect(resolveOxlintConfigExtends(shared).config.extends![0].rules!['no-console']).toBe(
-          'off',
-        );
-      }
+      expect(resolveOxlintConfigExtends(shared).config.extends?.[0]?.rules?.['no-console']).toBe(
+        extendsRoot ? 'off' : undefined,
+      );
     },
   );
 
@@ -655,13 +872,13 @@ describe('Oxlint JSON extends migration', () => {
   it.skipIf(process.platform === 'win32')(
     'preserves literal backslashes in plugin filenames',
     async () => {
-      write('base.json', { jsPlugins: ['./plugin\\name.mjs'] });
+      write('base.json', { jsPlugins: [String.raw`./plugin\name.mjs`] });
       write('.oxlintrc.json', { extends: ['./base.json'] });
 
       mergeViteConfigFiles(project, true);
 
       expect((await loadConfig()).lint!.extends![0].jsPlugins).toEqual([
-        path.join(project, 'plugin\\name.mjs'),
+        path.join(project, String.raw`plugin\name.mjs`),
       ]);
     },
   );
@@ -828,10 +1045,14 @@ describe('Oxlint JSON extends migration', () => {
       const firstReport = createMigrationReport();
       mergeViteConfigFiles(project, true, firstReport);
       expect(firstReport.warnings).toHaveLength(1);
+      const pendingReport = createMigrationReport();
+      const pending =
+        failure === 'missing source'
+          ? retryPreservedOxlintConfigs(project, true, pendingReport)
+          : undefined;
+      expect(pending).toBe(failure === 'missing source' ? false : undefined);
+      expect(pendingReport.warnings).toHaveLength(failure === 'missing source' ? 1 : 0);
       if (failure === 'missing source') {
-        const pendingReport = createMigrationReport();
-        expect(retryPreservedOxlintConfigs(project, true, pendingReport)).toBe(false);
-        expect(pendingReport.warnings).toHaveLength(1);
         write('base.json', { rules: { 'no-debugger': 'error' } });
       } else {
         fs.unlinkSync(path.join(project, 'base.ts'));
@@ -1005,6 +1226,93 @@ describe('Oxlint JSON extends migration', () => {
     expect(lint!.rules).toHaveProperty('test/custom', 'error');
   });
 
+  it.each(['base.json', 'config/base.json', 'packages/member/.oxlintrc.json'])(
+    'keeps the plugins of the base config %s before the dependencies are installed',
+    (basePath) => {
+      write('package.json', {
+        name: 'root',
+        type: 'module',
+        imports: { '#lint': 'eslint-plugin-listed' },
+        devDependencies: { 'eslint-plugin-listed': '^1.0.0' },
+      });
+      const jsPlugins = ['#lint', 'eslint-plugin-member', 'eslint-plugin-hoisted'];
+      const rules = { 'listed/a': 'error', 'member/b': 'error', 'hoisted/c': 'error' };
+      const base = write(basePath, { jsPlugins, rules });
+      write('.oxlintrc.json', { extends: [`./${basePath}`] });
+      const report = createMigrationReport();
+
+      mergeViteConfigFiles(
+        project,
+        true,
+        report,
+        [{ name: 'eslint-plugin-member', path: 'packages/member' }],
+        project,
+        prepareOxlintConfigs([project, path.join(project, 'packages/member')]),
+      );
+
+      expect(report.warnings).toEqual([]);
+      const module = fs.readFileSync(base.replace(/json$/, 'ts'), 'utf8');
+      for (const name of [...jsPlugins, ...Object.keys(rules)]) {
+        expect(module).toContain(name);
+      }
+    },
+  );
+
+  // `@oxlint/migrate` guesses the package name of a plugin that ESLint imports by path.
+  it.each([
+    ['npm', 'package.json', true],
+    ['pnpm', 'pnpm-workspace.yaml', false],
+    ['Bun with hoisted installs', 'bun.lock', true],
+    ['Bun with isolated installs', 'node_modules/.bun/installed/package.json', false],
+    ['Bun before the first install', 'bun.lock', false],
+  ])(
+    'keeps an unlisted workspace plugin in a shared root config if %s links it',
+    async (name, file, isLinked) => {
+      createWorkspace(['a', 'eslint-plugin-acme']);
+      if (file !== 'package.json') {
+        write(file, '');
+      }
+      if (name === 'Bun with hoisted installs') {
+        fs.mkdirSync(path.join(project, 'node_modules'));
+      }
+      write('.oxlintrc.json', {
+        jsPlugins: ['eslint-plugin-acme'],
+        rules: { 'acme/no-foo': 'error' },
+      });
+      write('packages/a/.oxlintrc.json', { extends: ['../../.oxlintrc.json'] });
+
+      migrateWorkspace(['root', 'a', 'eslint-plugin-acme']);
+
+      for (const directory of [project, path.join(project, 'packages/a')]) {
+        const { lint } = await loadConfig(directory);
+        expect(lint!.extends).toEqual([
+          isLinked
+            ? { jsPlugins: ['eslint-plugin-acme'], rules: { 'acme/no-foo': 'error' } }
+            : { jsPlugins: [], rules: {} },
+        ]);
+      }
+    },
+  );
+
+  it.each([true, false])(
+    'preserves a config if a base config uses the import map of another package: %s',
+    (isInstalled) => {
+      write('package.json', { name: 'root', type: 'module' });
+      write('shared/package.json', { name: 'shared', imports: { '#lint': 'eslint-plugin-test' } });
+      write('shared/base.json', { jsPlugins: ['#lint'], rules: { 'test/custom': 'error' } });
+      if (isInstalled) {
+        write('shared/node_modules/eslint-plugin-test/index.js', '');
+      }
+      const source = write('.oxlintrc.json', { extends: ['./shared/base.json'] });
+      const report = createMigrationReport();
+
+      mergeViteConfigFiles(project, true, report);
+
+      expect(fs.existsSync(source)).toBe(true);
+      expect(report.warnings).toEqual([expect.stringContaining('resolves differently')]);
+    },
+  );
+
   it('does not override an inherited opt-out of the default import rule', async () => {
     write('base.json', { rules: { 'vite-plus/prefer-vite-plus-imports': 'off' } });
     write('.oxlintrc.json', { extends: ['./base.json'] });
@@ -1018,12 +1326,12 @@ describe('Oxlint JSON extends migration', () => {
 
   it('keeps inherited JS plugins and overrides in their modules with portable absolute paths', async () => {
     write('shared/base.json', {
-      jsPlugins: [{ name: 'import', specifier: './plugin.mjs' }],
+      jsPlugins: [{ name: 'custom', specifier: './plugin.mjs' }],
       overrides: [{ files: ['**/*.js'], jsPlugins: ['../override.mjs'] }],
     });
     write('.oxlintrc.json', {
       extends: ['./shared/base.json'],
-      rules: { 'import/custom-rule': 'error' },
+      rules: { 'custom/custom-rule': 'error' },
     });
 
     mergeViteConfigFiles(project, true);
@@ -1033,7 +1341,7 @@ describe('Oxlint JSON extends migration', () => {
     const config = await loadConfig();
     expect(config.lint!.extends![0].jsPlugins).toEqual([
       {
-        name: 'import',
+        name: 'custom',
         specifier: path.join(project, 'shared/plugin.mjs'),
       },
     ]);
@@ -1046,7 +1354,7 @@ describe('Oxlint JSON extends migration', () => {
     const module = fs.readFileSync(path.join(project, 'shared/base.ts'), 'utf8');
     expect(module).toContain('import.meta.url');
     expect(module).not.toContain(project);
-    expect(config.lint!.rules!['import/custom-rule']).toBe('error');
+    expect(config.lint!.rules!['custom/custom-rule']).toBe('error');
   });
 
   it.each([

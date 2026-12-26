@@ -6,10 +6,10 @@
 use std::{collections::HashSet, ffi::OsStr, process::ExitStatus};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use clap_complete::ArgValueCompleter;
+use clap_complete::{ArgValueCandidates, ArgValueCompleter};
 use console::style;
 use dialoguer::{Confirm, theme::ColorfulTheme};
-use tokio::runtime::Runtime;
+use vp_cli_help::error::format_command_args;
 use vp_pm_cli::{ManagedGlobalCommand, PackageManagerCommand};
 use vp_shared::output;
 use vt_path::AbsolutePathBuf;
@@ -17,8 +17,8 @@ use vt_path::AbsolutePathBuf;
 use crate::{
     commands::{
         self,
-        env::{config::resolve_version, package_metadata::PackageMetadata},
-        global,
+        env::{config::resolve_global_version, package_metadata::PackageMetadata},
+        global::{self, install::InstallTarget},
     },
     error::Error,
     help,
@@ -59,6 +59,15 @@ pub struct Args {
 
     #[clap(subcommand)]
     pub command: Option<Commands>,
+}
+
+impl Args {
+    pub fn with_preview_separator(mut self, raw: &[String], raw_subcommand: Option<&str>) -> Self {
+        if let Some(Commands::Preview { args }) = &mut self.command {
+            vp_shared::restore_preview_separator(raw, args, raw_subcommand);
+        }
+        self
+    }
 }
 
 /// Available commands
@@ -181,7 +190,7 @@ pub enum Commands {
     #[command(disable_help_flag = true)]
     Run {
         /// Additional arguments
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, add = ArgValueCompleter::new(run_tasks_completions))]
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, add = ArgValueCompleter::new(crate::completion::tasks::complete))]
         args: Vec<String>,
     },
 
@@ -236,7 +245,7 @@ pub enum Commands {
         /// Target version (e.g., "0.2.0"). Defaults to latest.
         version: Option<String>,
 
-        /// npm dist-tag to install (default: "latest", also: "alpha")
+        /// npm dist-tag to install
         #[arg(long, default_value = "latest")]
         tag: String,
 
@@ -245,7 +254,7 @@ pub enum Commands {
         check: bool,
 
         /// Revert to the previously active version
-        #[arg(long)]
+        #[arg(long, conflicts_with = "check")]
         rollback: bool,
 
         /// Force reinstall even if already on the target version
@@ -303,7 +312,7 @@ pub struct EnvArgs {
 pub enum EnvSubcommands {
     /// Show current environment information
     Current {
-        /// Limit output to node, pm, or a package-manager family
+        /// Limit output to node, pm, npm, pnpm, yarn, or bun
         scope: Option<String>,
 
         /// Output in JSON format
@@ -313,7 +322,7 @@ pub enum EnvSubcommands {
 
     /// Print shell snippet to set environment for current session
     Print {
-        /// Limit output to node, pm, or a package-manager family
+        /// Limit output to node, pm, npm, pnpm, yarn, or bun
         scope: Option<String>,
     },
 
@@ -324,12 +333,16 @@ Examples:
   vp env default 22.19.0  # Set the Node.js default
   vp env default pnpm@12  # Set pnpm's default version")]
     Default {
-        /// Defaults or component selectors. Bare versions select Node.js.
+        /// Versions, such as 22 or pnpm@10, or a scope, such as pm
         values: Vec<String>,
 
         /// Clear defaults instead of setting them
         #[arg(long)]
         unset: bool,
+
+        /// Set the defaults without downloading them first
+        #[arg(long)]
+        no_install: bool,
     },
 
     /// Enable managed mode for Node.js, package managers, or one package manager
@@ -356,7 +369,7 @@ Examples:
 
     /// Run diagnostics and show environment status
     Doctor {
-        /// Limit diagnostics to node or package managers
+        /// Limit diagnostics to node, pm, npm, pnpm, yarn, or bun
         scope: Option<String>,
     },
 
@@ -369,23 +382,22 @@ Examples:
     /// Pin Node.js locally and package-manager versions at the workspace root
     #[command(after_long_help = "\
 Examples:
-  vp env pin lts                  # Pin Node.js to latest LTS
-  vp env pin pnpm@10              # Pin the package manager
-  vp env pin 22 pnpm@10           # Pin both components
-  vp env pin --unpin              # Remove both effective pins
-  vp env pin \"^20.0.0\" --force    # Overwrite existing pin
-  vp env pin 24 --target node-version   # Force the .node-version file
+  vp env pin lts                       # Pin Node.js to latest LTS
+  vp env pin pnpm@10                   # Pin the package manager
+  vp env pin 22 pnpm@10                # Pin both components
+  vp env pin --unpin                   # Remove both effective pins
+  vp env pin \"^20.0.0\" --force         # Overwrite existing pin
+  vp env pin 24 --target node-version  # Force the .node-version file
 
-Node.js pins use the current directory. Package-manager pins use the workspace
-root package.json, or the current project package.json outside a workspace.
-Pinning both components can update two different files. --target selects a pin
-source, not a project directory.
+Notes:
+  Node.js pins use the current directory. Package-manager pins use the
+  workspace root package.json or the current project's package.json
+  outside a workspace. Pinning both components can update two files.
+  --target selects a pin source, not a project directory.
 
-The Node.js write target follows the compatibility-first rule: an existing
-.node-version keeps being updated, as does an effective .nvmrc in the current
-directory.
-Otherwise the pin is written to package.json#devEngines.runtime, or .node-version
-when the directory has no package.json.")]
+  For Node.js, vp updates an existing .node-version or an effective .nvmrc
+  in the current directory. Otherwise, it writes to devEngines.runtime in
+  package.json or creates .node-version if there is no package.json.")]
     Pin {
         /// Versions to pin. Bare versions select Node.js; package managers use name@version.
         specs: Vec<String>,
@@ -409,12 +421,13 @@ when the directory has no package.json.")]
 
     /// Remove Node.js pins locally and package-manager pins at the workspace root
     #[command(after_long_help = "\
-Alias for pin --unpin. Node.js pins use the current directory. Package-manager
-pins use the workspace root package.json, or the current project package.json
-outside a workspace. Removing both components can update two different files.
---target selects a pin source, not a project directory.")]
+Notes:
+  Alias for pin --unpin. Node.js pins use the current directory.
+  Package-manager pins use the workspace root package.json or the current
+  project's package.json outside a workspace. Removing both pins can
+  update two files. --target selects a pin source, not a project directory.")]
     Unpin {
-        /// Limit removal to node, pm, or a package-manager family
+        /// Limit removal to node, pm, npm, pnpm, yarn, or bun
         scope: Option<String>,
 
         /// Explicitly choose which pin source to remove
@@ -425,7 +438,7 @@ outside a workspace. Removing both components can update two different files.
     /// List locally installed Node.js and package-manager versions
     #[command(visible_alias = "ls")]
     List {
-        /// Limit output to node, pm, or a package-manager family
+        /// Limit output to node, pm, npm, pnpm, yarn, or bun
         scope: Option<String>,
 
         /// Output as JSON
@@ -434,16 +447,30 @@ outside a workspace. Removing both components can update two different files.
     },
 
     /// List available Node.js and package-manager versions from registries
-    #[command(name = "list-remote", visible_alias = "ls-remote")]
+    #[command(
+        name = "list-remote",
+        visible_alias = "ls-remote",
+        after_long_help = "\
+Examples:
+  vp env list-remote          # List Node.js and package manager versions
+  vp env list-remote 22       # Match a prefix across all components
+  vp env list-remote node 22  # List Node.js versions starting with 22
+  vp env list-remote pm       # List package manager versions only
+  vp env list-remote pnpm 10  # List pnpm versions starting with 10
+  vp env list-remote --lts    # List only Node.js LTS versions"
+    )]
     ListRemote {
-        /// Optional component selector followed by a version pattern
-        values: Vec<String>,
+        /// Limit output to node, pm, npm, pnpm, yarn, or bun
+        scope: Option<String>,
 
-        /// Show only LTS versions
+        /// Filter by version prefix, such as 22 or 22.11, with or without a scope
+        pattern: Option<String>,
+
+        /// Show only Node.js LTS versions
         #[arg(long)]
         lts: bool,
 
-        /// Show all versions (not just recent)
+        /// Show all major versions instead of the latest 10
         #[arg(long)]
         all: bool,
 
@@ -451,8 +478,13 @@ outside a workspace. Removing both components can update two different files.
         #[arg(long)]
         json: bool,
 
-        /// Version sorting order
-        #[arg(long, value_enum, default_value_t = SortingMethod::Asc)]
+        /// Sort versions from oldest to newest (asc) or newest to oldest (desc)
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = SortingMethod::Asc,
+            add = ArgValueCandidates::new(sort_completions)
+        )]
         sort: SortingMethod,
     },
 
@@ -488,21 +520,28 @@ Examples:
     /// Uninstall explicit Node.js or package-manager versions
     #[command(visible_alias = "uni")]
     Uninstall {
-        /// Versions to uninstall. Bare versions select Node.js.
+        /// Node.js version or selector, or an exact version such as pnpm@10.18.0
         #[arg(required = true)]
         specs: Vec<String>,
     },
 
     /// Remove unused managed runtimes and package manager caches
     Clean {
-        /// Limit cleanup to node, pm, or a package-manager family
+        /// Limit cleanup to node, pm, npm, pnpm, yarn, or bun
         scope: Option<String>,
     },
 
     /// Install a resolved or explicit environment
-    #[command(visible_alias = "i")]
+    #[command(
+        visible_alias = "i",
+        after_help = "\
+Examples:
+  vp env install          # Install the project environment
+  vp env install 22       # Install the latest Node.js 22
+  vp env install pnpm@10  # Install a matching pnpm 10.x release"
+    )]
     Install {
-        /// Component selectors or explicit versions to install
+        /// Versions, such as 22 or pnpm@10, or a scope, such as pm
         requests: Vec<String>,
     },
 
@@ -513,7 +552,7 @@ Examples:
   vp env use pnpm@12  # Override the package manager
   vp env use --unset  # Clear both session overrides")]
     Use {
-        /// Component selectors or explicit versions to activate
+        /// Versions, such as 22 or pnpm@10, or a scope, such as pm
         requests: Vec<String>,
 
         /// Remove session override (revert to file-based resolution)
@@ -544,24 +583,31 @@ impl EnvSubcommands {
 /// Write target for `vp env pin` / `vp env unpin` (see rfcs/dev-engines.md)
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinTarget {
-    /// Pin via the .node-version file
+    /// .node-version
     NodeVersion,
-    /// Pin via the .nvmrc file
+    /// .nvmrc
     Nvmrc,
-    /// Pin via package.json#devEngines (runtime or packageManager)
+    /// package.json#devEngines (runtime or packageManager)
     DevEngines,
-    /// Pin via the top-level packageManager field
+    /// package.json#packageManager
     PackageManager,
 }
 
 /// Version sorting order for list-remote command
 #[derive(clap::ValueEnum, Clone, Debug, Default)]
 pub enum SortingMethod {
-    /// Sort versions in ascending order (earliest to latest)
     #[default]
     Asc,
-    /// Sort versions in descending order (latest to earliest)
     Desc,
+}
+
+fn sort_completions() -> Vec<clap_complete::CompletionCandidate> {
+    vec![
+        clap_complete::CompletionCandidate::new("asc")
+            .help(Some("Sort versions in ascending order (earliest to latest)".into())),
+        clap_complete::CompletionCandidate::new("desc")
+            .help(Some("Sort versions in descending order (latest to earliest)".into())),
+    ]
 }
 
 fn has_flag_before_terminator(args: &[String], flag: &str) -> bool {
@@ -601,68 +647,6 @@ fn should_suppress_header_for_subcommand(command: &str, args: &[String]) -> bool
         }
         _ => false,
     }
-}
-
-fn is_valid_task_name(name: &str) -> bool {
-    let script = name.split_once('#').map_or(name, |(_, s)| s);
-    !name.starts_with('#')
-        && !script.is_empty()
-        && !script.starts_with('#')
-        && !script.starts_with("//")
-        && !name.contains(char::is_whitespace)
-}
-
-pub(crate) fn sanitize_task_current_prefix(current: &OsStr) -> String {
-    current
-        .to_string_lossy()
-        .replace("\\#", "#")
-        .replace("\\:", ":")
-        .trim_matches(|c| c == '"' || c == '\'')
-        .to_string()
-}
-
-pub(crate) fn parse_task_completion_lines(
-    stdout: &str,
-    current: &str,
-) -> Vec<clap_complete::CompletionCandidate> {
-    stdout
-        .lines()
-        .filter_map(|line| line.split_once(": "))
-        .map(|(name, desc)| (name.trim(), desc.trim()))
-        .filter(|(name, _)| {
-            is_valid_task_name(name) && (current.is_empty() || name.starts_with(current))
-        })
-        .map(|(name, desc)| {
-            clap_complete::CompletionCandidate::new(name.to_string())
-                .help((!desc.is_empty()).then(|| desc.to_string().into()))
-        })
-        .collect()
-}
-
-/// Get available tasks for shell completion.
-///
-/// Delegates to the local vite-plus CLI to run `vp run` without arguments,
-/// which returns a list of available tasks in the format "task_name: description".
-fn run_tasks_completions(current: &OsStr) -> Vec<clap_complete::CompletionCandidate> {
-    let Ok(cwd) = vt_path::current_dir() else {
-        return vec![];
-    };
-
-    let current = sanitize_task_current_prefix(current);
-
-    let output = tokio::task::block_in_place(|| {
-        Runtime::new().ok().and_then(|rt| {
-            rt.block_on(async { commands::delegate::execute_output(cwd, "run", &[]).await.ok() })
-        })
-    });
-
-    output
-        .filter(|o| o.status.success())
-        .map(|output| {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            parse_task_completion_lines(&stdout, &current)
-        })
-        .unwrap_or_default()
 }
 
 /// Handle a parsed package-manager command.
@@ -727,34 +711,42 @@ async fn run_package_manager_command(
         None => {}
     }
 
-    commands::prepend_js_runtime_to_path_env(&cwd).await?;
-    let selected = commands::env::package_manager::resolve_current_spec(&cwd).await?;
-    let result = if let Some(selected) = selected.as_ref()
-        && commands::env::config::load_config()
-            .await?
-            .package_manager_shim_mode_for(selected.package_manager_type)
-            == commands::env::config::ShimMode::SystemFirst
-        && let Some(system_path) =
-            crate::shim::dispatch::find_system_tool(&selected.package_manager_type.to_string())
-        && let Some(manager) =
-            system_package_manager(selected.package_manager_type, &system_path).await
-    {
-        vp_pm_cli::dispatch_with_resolved_package_manager(&cwd, command, manager).await?
-    } else {
-        let selected = commands::env::package_manager::resolve_current(&cwd).await?;
-        match selected {
-            Some(selected) => {
-                vp_pm_cli::dispatch_with_package_manager(&cwd, command, &selected).await?
-            }
-            None => vp_pm_cli::dispatch_with_metadata(&cwd, command).await?,
-        }
-    };
+    // The flags of the command decide which pnpm version runs it, so the PATH
+    // setup and the dispatch select the package manager for the same command.
+    let pnpm_command_line = command.pnpm_command_line(&cwd);
+    let result = vp_pm_cli::with_pnpm_command_line(
+        pnpm_command_line,
+        dispatch_package_manager_command(&cwd, command),
+    )
+    .await?;
     if result.status.success()
         && let Some(packages) = result.why_hint_packages.as_deref()
     {
         print_toolchain_why_hint(&cwd, packages);
     }
     Ok(result.status)
+}
+
+/// Prepare PATH, then run `command` with the selected package manager.
+async fn dispatch_package_manager_command(
+    cwd: &vt_path::AbsolutePath,
+    command: PackageManagerCommand,
+) -> Result<vp_pm_cli::DispatchResult, Error> {
+    let system_first = commands::prepend_js_runtime_to_path_env(cwd).await?;
+    let result = if let Some(system_first) = system_first
+        && let Some(manager) = system_first.resolve(cwd).await
+    {
+        vp_pm_cli::dispatch_with_resolved_package_manager(cwd, command, manager).await?
+    } else {
+        let selected = commands::env::package_manager::resolve_current(cwd).await?;
+        match selected {
+            Some(selected) => {
+                vp_pm_cli::dispatch_with_package_manager(cwd, command, &selected).await?
+            }
+            None => vp_pm_cli::dispatch_with_metadata(cwd, command).await?,
+        }
+    };
+    Ok(result)
 }
 
 fn print_toolchain_why_hint(cwd: &vt_path::AbsolutePath, packages: &[String]) {
@@ -769,39 +761,12 @@ fn print_toolchain_why_hint(cwd: &vt_path::AbsolutePath, packages: &[String]) {
 }
 
 fn active_toolchain_manifest(cwd: &vt_path::AbsolutePath) -> Option<vp_toolchain::Manifest> {
-    let manifest_path =
-        if let Some(bin_js) = crate::js_executor::JsExecutor::resolve_local_vite_plus(cwd) {
-            bin_js.parent()?.join("toolchain.json")
-        } else {
-            crate::js_executor::JsExecutor::new(None).get_scripts_dir().ok()?.join("toolchain.json")
-        };
-    vp_toolchain::load_manifest(&manifest_path).ok()
-}
-
-async fn system_package_manager(
-    kind: vp_pm_cli::PackageManagerType,
-    executable: &vt_path::AbsolutePath,
-) -> Option<vp_pm_cli::PackageManager> {
-    // Only npm skips `--version`; `npm_version_from_package_json` explains why.
-    let version = if kind == vp_pm_cli::PackageManagerType::Npm
-        && let Some(version) = vp_pm_cli::npm_version_from_package_json(executable)
-    {
-        version.to_string()
+    let manifest_path = if let Some(bin_js) = vp_shared::resolve_local_vite_plus(cwd) {
+        bin_js.parent()?.join("toolchain.json")
     } else {
-        let output = tokio::process::Command::new(executable.as_path())
-            .arg("--version")
-            .output()
-            .await
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let version = std::str::from_utf8(&output.stdout).ok()?.trim();
-        js_semver::Version::parse(version).ok()?;
-        version.to_owned()
+        crate::js_executor::JsExecutor::new(None).get_scripts_dir().ok()?.join("toolchain.json")
     };
-    let bin_prefix = executable.parent()?.to_absolute_path_buf();
-    Some(vp_pm_cli::PackageManager::from_bin_prefix(kind, version, bin_prefix))
+    vp_toolchain::load_manifest(&manifest_path).ok()
 }
 
 async fn managed_install(
@@ -811,8 +776,9 @@ async fn managed_install(
     ignore_scripts: bool,
     concurrency: Option<usize>,
 ) -> Result<ExitStatus, Error> {
+    let targets = packages.iter().cloned().map(InstallTarget::from).collect::<Vec<_>>();
     if let Err((package_name, error)) = global::install::install(
-        packages,
+        &targets,
         global::install::InstallOptions {
             node_version: node,
             force,
@@ -856,6 +822,8 @@ fn display_node_version(version: &str) -> String {
 struct NodeMismatchPackage {
     name: String,
     spec: String,
+    /// Installed registry version, which a reinstall keeps.
+    version: String,
     installed_node: String,
 }
 
@@ -867,8 +835,11 @@ async fn managed_update(
     ignore_node_mismatch: bool,
 ) -> Result<ExitStatus, Error> {
     let concurrency = concurrency.unwrap_or(DEFAULT_GLOBAL_INSTALL_CONCURRENCY);
-    let mut to_update: Vec<String> = Vec::new();
+    let mut to_update: Vec<InstallTarget> = Vec::new();
     let mut node_mismatches: Vec<NodeMismatchPackage> = Vec::new();
+    // Named packages with install scripts that npm blocked. A package that also
+    // has another Node.js version goes to `node_mismatches` instead.
+    let mut blocked: Vec<InstallTarget> = Vec::new();
     // Recorded version-spec changes this update implies: `--latest` clears
     // specs, an explicit `pkg@spec` argument replaces the stored one.
     // Reinstalls record the new spec on their own, but packages already at
@@ -877,6 +848,7 @@ async fn managed_update(
     // spec ties each rewrite to its lookup so failed resolutions never
     // persist a policy the update could not act on.
     let mut spec_rewrites: Vec<(String, Option<String>, String)> = Vec::new();
+    let mut kept_any = false;
     let current_node_version;
 
     let packages = if packages.is_empty() {
@@ -885,16 +857,24 @@ async fn managed_update(
             vp_shared::output::raw("No global packages installed.");
             return Ok(ExitStatus::default());
         }
-        current_node_version = get_current_node_version().await?;
+        current_node_version = resolve_global_version().await?;
 
         for metadata in &all {
-            if latest && metadata.version_spec.is_some() {
-                spec_rewrites.push((metadata.name.clone(), None, metadata.name.clone()));
+            if metadata.non_registry_spec().is_some() {
+                continue;
+            }
+            if latest && metadata.version_spec != metadata.latest_version_spec() {
+                spec_rewrites.push((
+                    metadata.name.clone(),
+                    metadata.latest_version_spec(),
+                    metadata.latest_spec(),
+                ));
             }
             if !is_same_node_version(&metadata.platform.node, &current_node_version) {
                 node_mismatches.push(NodeMismatchPackage {
                     name: metadata.name.clone(),
-                    spec: if latest { metadata.name.clone() } else { metadata.update_spec() },
+                    spec: if latest { metadata.latest_spec() } else { metadata.update_spec() },
+                    version: metadata.version.clone(),
                     installed_node: metadata.platform.node.clone(),
                 });
             }
@@ -903,18 +883,35 @@ async fn managed_update(
         None
     } else {
         let mut managed_specs = Vec::new();
-        current_node_version = get_current_node_version().await?;
+        current_node_version = resolve_global_version().await?;
 
         for package in packages {
-            // Always update local packages
-            if global::is_local_package_spec(package) {
-                to_update.push(package.clone());
+            // Always update from an explicit folder, tarball, Git repository, or URL
+            if global::non_registry_spec(package).is_some() {
+                to_update.push(package.clone().into());
                 continue;
             }
 
             // It is not a local package, so `parse_package_spec` there won't return `Err()`
             let (package_name, version_spec) = global::parse_package_spec(package).unwrap();
             if let Some(metadata) = PackageMetadata::load(&package_name).await? {
+                if version_spec.is_none()
+                    && let Some(source) = metadata.non_registry_spec()
+                {
+                    let args = ["vp", "update", "-g", &source].map(str::to_owned);
+                    // A command with a redacted credential would fail.
+                    let command = format_command_args(None, &args).filter(|c| !c.contains("***"));
+                    let hint = command.map_or_else(
+                        || format!("Its source is {source}."),
+                        |command| format!("Run `{command}` to update it."),
+                    );
+                    output::warn(&format!(
+                        "Kept {package_name} {}: it was not installed from the registry. {hint}",
+                        metadata.version
+                    ));
+                    kept_any = true;
+                    continue;
+                }
                 if version_spec.is_some() {
                     // An explicit spec replaces the recorded one even when
                     // the installed version already satisfies it.
@@ -922,60 +919,136 @@ async fn managed_update(
                     if new_spec != metadata.version_spec {
                         spec_rewrites.push((package_name.clone(), new_spec, package.clone()));
                     }
-                } else if latest && metadata.version_spec.is_some() {
+                } else if latest && metadata.version_spec != metadata.latest_version_spec() {
                     // `--latest` applies to bare names only; explicit specs win.
-                    spec_rewrites.push((package_name.clone(), None, package_name.clone()));
+                    spec_rewrites.push((
+                        package_name.clone(),
+                        metadata.latest_version_spec(),
+                        metadata.latest_spec(),
+                    ));
                 }
-                if !is_same_node_version(&metadata.platform.node, &current_node_version) {
+                let is_same_node =
+                    is_same_node_version(&metadata.platform.node, &current_node_version);
+                if metadata.blocked_scripts || !is_same_node {
                     // Match the spec `get_outdated_packages` resolves for this
                     // package, so the dedup against outdated results holds.
                     let spec = if version_spec.is_some() {
                         package.clone()
                     } else if latest {
-                        package_name.clone()
+                        metadata.latest_spec()
                     } else {
                         metadata.update_spec()
                     };
-                    node_mismatches.push(NodeMismatchPackage {
-                        name: package_name,
-                        spec,
-                        installed_node: metadata.platform.node,
-                    });
+                    if is_same_node {
+                        let version = Some(metadata.version);
+                        blocked.push(InstallTarget { spec, version, deprecated: None });
+                    } else {
+                        node_mismatches.push(NodeMismatchPackage {
+                            name: package_name,
+                            spec,
+                            version: metadata.version,
+                            installed_node: metadata.platform.node,
+                        });
+                    }
                 }
                 managed_specs.push(package.clone());
             } else {
-                to_update.push(package.clone());
+                to_update.push(package.clone().into());
             }
         }
 
         Some(managed_specs)
     };
 
-    let report = global::outdated::get_outdated_packages(
-        &packages.unwrap_or_default(),
-        concurrency * 3,
-        latest,
-        global::outdated::LookupMode::WantedOnly,
-    )
-    .await?;
+    let report = match packages {
+        // No argument needs a lookup: an empty list would make the lookup cover every package.
+        Some(specs) if specs.is_empty() => {
+            global::outdated::OutdatedReport { outdated: Vec::new(), failures: Vec::new() }
+        }
+        packages => {
+            global::outdated::get_outdated_packages(
+                &packages.unwrap_or_default(),
+                concurrency * 3,
+                latest,
+                global::outdated::LookupMode::WantedOnly,
+            )
+            .await?
+        }
+    };
     for (_, message) in &report.failures {
         output::warn(&format!("{message}; skipping"));
     }
     // Skipped lookups make the update incomplete; keep going but exit
     // nonzero so scripts can tell.
-    let incomplete = !report.failures.is_empty();
-    to_update.extend(
-        report
-            .outdated
-            .into_iter()
-            // A newer `latest` alone (e.g. a version-pinned package) is not
-            // updatable; only a newer wanted version is.
-            .filter(|package| package.wanted != package.current)
-            .map(|package| package.spec.unwrap_or(package.name)),
-    );
+    let mut incomplete = !report.failures.is_empty();
+    // Updates install the version they select, so npm cannot resolve the
+    // spec a second time to another version (issue #3876).
+    let mut held_back = Vec::new();
+    for package in report.outdated {
+        // A newer `latest` alone (e.g. a version-pinned package) is not
+        // updatable; only a newer wanted version is.
+        if package.wanted == package.current && !package.replaces_source {
+            continue;
+        }
+        // A routine update installs the newest release that supports the
+        // Node.js version and is not deprecated.
+        if package.follows_recorded_spec
+            && !package.wanted_release.fits_routine_update(&current_node_version)
+        {
+            held_back.push(package);
+        } else {
+            to_update.push(InstallTarget {
+                spec: package.spec,
+                version: Some(package.wanted_release.version),
+                deprecated: package.wanted_release.deprecated,
+            });
+        }
+    }
 
-    let outdated_specs = to_update.iter().map(String::as_str).collect::<HashSet<_>>();
+    let releases = global::update_releases(&held_back, concurrency * 3).await?;
+    for (package, releases) in held_back.into_iter().zip(releases) {
+        let releases = match releases {
+            Ok(releases) => releases,
+            Err(error) => {
+                output::warn(&format!("{error}; skipping"));
+                incomplete = true;
+                continue;
+            }
+        };
+        let reason = package
+            .wanted_release
+            .skip_reason(&package.name, &current_node_version)
+            .unwrap_or_default();
+        match global::newest_fitting_release(&releases, &current_node_version) {
+            Some(release) => {
+                output::info(&format!("Selected {} {}: {reason}", package.name, release.version));
+                to_update.push(InstallTarget {
+                    spec: package.spec,
+                    version: Some(release.version.clone()),
+                    deprecated: None,
+                });
+            }
+            // No newer release fits, so the installed one stays.
+            None => {
+                output::warn(&format!(
+                    "Kept {} {}: {reason}",
+                    package.name, package.current_version
+                ));
+                kept_any = true;
+            }
+        }
+    }
+
+    let outdated_specs =
+        to_update.iter().map(|target| target.spec.as_str()).collect::<HashSet<_>>();
     node_mismatches.retain(|package| !outdated_specs.contains(package.spec.as_str()));
+    let failed_specs =
+        report.failures.iter().map(|(spec, _)| spec.as_str()).collect::<HashSet<_>>();
+
+    blocked.retain(|target| {
+        !outdated_specs.contains(target.spec.as_str())
+            && !failed_specs.contains(target.spec.as_str())
+    });
 
     if should_reinstall_node_mismatches(
         &node_mismatches,
@@ -983,13 +1056,20 @@ async fn managed_update(
         reinstall_node_mismatch,
         ignore_node_mismatch,
     ) {
-        to_update.extend(node_mismatches.into_iter().map(|package| package.spec));
+        // A package that is not outdated reinstalls the version already
+        // installed. Without a registry answer, npm resolves the spec.
+        to_update.extend(node_mismatches.into_iter().map(|package| {
+            let version = (!failed_specs.contains(package.spec.as_str())
+                && js_semver::Version::parse(&package.version).is_ok())
+            .then_some(package.version);
+            InstallTarget { spec: package.spec, version, deprecated: None }
+        }));
     }
+    // If two arguments name the same package, the last target wins. An update must win over a retry.
+    to_update.splice(0..0, blocked);
 
     // Installs save the new spec only after they succeed.
-    let to_update_set = to_update.iter().map(String::as_str).collect::<HashSet<_>>();
-    let failed_specs =
-        report.failures.iter().map(|(spec, _)| spec.as_str()).collect::<HashSet<_>>();
+    let to_update_set = to_update.iter().map(|target| target.spec.as_str()).collect::<HashSet<_>>();
     for (package_name, new_spec, query_spec) in &spec_rewrites {
         if failed_specs.contains(query_spec.as_str()) || to_update_set.contains(query_spec.as_str())
         {
@@ -1004,7 +1084,9 @@ async fn managed_update(
     }
 
     if to_update.is_empty() {
-        vp_shared::output::raw("All global packages are up to date.");
+        if !kept_any {
+            vp_shared::output::raw("All global packages are up to date.");
+        }
         return Ok(if incomplete { exit_status(1) } else { ExitStatus::default() });
     }
 
@@ -1028,11 +1110,6 @@ async fn managed_update(
         return Ok(exit_status(1));
     }
     Ok(if incomplete { exit_status(1) } else { ExitStatus::default() })
-}
-
-async fn get_current_node_version() -> Result<String, Error> {
-    let cwd = vt_path::current_dir()?;
-    Ok(resolve_version(&cwd).await?.version)
 }
 
 fn should_reinstall_node_mismatches(
@@ -1068,7 +1145,7 @@ fn prompt_reinstall_node_mismatches(
     output::info("Some global packages were installed with a different Node.js version.");
     output::raw("");
     output::raw(&format!(
-        "Current Node.js: {}",
+        "Node.js for global packages: {}",
         style(&display_node_version(current_node_version)).bold()
     ));
     output::raw("");
@@ -1082,7 +1159,7 @@ fn prompt_reinstall_node_mismatches(
     }
     output::raw("");
     Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("Reinstall them with the current Node.js version?")
+        .with_prompt("Reinstall them with this Node.js version?")
         .default(false)
         .interact()
         .unwrap_or(false)
@@ -1099,35 +1176,25 @@ pub fn raw_subcommand(argv: &[String]) -> Option<&str> {
 
 /// Run the CLI command.
 pub async fn run_command(
-    cwd: AbsolutePathBuf,
-    args: Args,
-    raw_subcommand: Option<&str>,
-    explicit_chdir: bool,
-) -> Result<ExitStatus, Error> {
-    run_command_with_options(cwd, args, RenderOptions::default(), raw_subcommand, explicit_chdir)
-        .await
-}
-
-/// Run the CLI command with rendering options.
-pub async fn run_command_with_options(
     mut cwd: AbsolutePathBuf,
     args: Args,
     render_options: RenderOptions,
     raw_subcommand: Option<&str>,
-    explicit_chdir: bool,
+    mut invocation_dir: Option<AbsolutePathBuf>,
 ) -> Result<ExitStatus, Error> {
     // Apply the global `-C <dir>` flag before anything reads cwd. main
     // normally consumes a leading `-C` pre-parse; this covers orderings that
     // reach clap (e.g. a second `-C`), with identical semantics: the shared
     // helper changes the process cwd, and delegated children receive PWD from
     // the resolved cwd at spawn time.
-    let explicit_chdir = explicit_chdir || args.chdir.is_some();
     if let Some(dir) = &args.chdir {
-        cwd =
+        let target =
             crate::apply_chdir(&cwd, dir).map_err(|message| Error::UserMessage(message.into()))?;
+        invocation_dir.get_or_insert(cwd);
+        cwd = target;
     }
 
-    // Handle --version flag (Category B: delegates to JS)
+    // Version reporting runs in Rust even before Homebrew installs the JS package.
     if args.version {
         return commands::version::execute(cwd).await;
     }
@@ -1176,12 +1243,12 @@ pub async fn run_command_with_options(
         // Category C: Local CLI Delegation (forwarded to the local vite-plus CLI)
         Commands::Dev { args } => {
             maybe_print_runtime_header("dev", &args, render_options.show_header);
-            commands::delegate::execute_app(cwd, "dev", &args, raw_subcommand, explicit_chdir).await
+            commands::delegate::execute_app(cwd, "dev", &args, raw_subcommand, invocation_dir).await
         }
 
         Commands::Build { args } => {
             maybe_print_runtime_header("build", &args, render_options.show_header);
-            commands::delegate::execute_app(cwd, "build", &args, raw_subcommand, explicit_chdir)
+            commands::delegate::execute_app(cwd, "build", &args, raw_subcommand, invocation_dir)
                 .await
         }
 
@@ -1215,7 +1282,7 @@ pub async fn run_command_with_options(
 
         Commands::Pack { args } => {
             maybe_print_runtime_header("pack", &args, render_options.show_header);
-            commands::delegate::execute_app(cwd, "pack", &args, raw_subcommand, explicit_chdir)
+            commands::delegate::execute_app(cwd, "pack", &args, raw_subcommand, invocation_dir)
                 .await
         }
 
@@ -1231,7 +1298,7 @@ pub async fn run_command_with_options(
 
         Commands::Preview { args } => {
             maybe_print_runtime_header("preview", &args, render_options.show_header);
-            commands::delegate::execute_app(cwd, "preview", &args, raw_subcommand, explicit_chdir)
+            commands::delegate::execute_app(cwd, "preview", &args, raw_subcommand, invocation_dir)
                 .await
         }
 
@@ -1328,6 +1395,19 @@ pub fn command_for_completion() -> clap::Command {
     cmd
 }
 
+/// Build the completion command for a request whose `-C` directory does not
+/// exist. The task completer would list the tasks of the invocation directory,
+/// where the completed command never runs, so it offers none.
+pub fn command_for_completion_without_tasks() -> clap::Command {
+    command_for_completion().mut_subcommand("run", |run| {
+        run.mut_arg("args", |args| args.add(ArgValueCompleter::new(no_task_completions)))
+    })
+}
+
+fn no_task_completions(_current: &OsStr) -> Vec<clap_complete::CompletionCandidate> {
+    Vec::new()
+}
+
 /// Build a clap Command with custom help formatting matching the JS CLI output.
 pub fn command_with_help() -> clap::Command {
     command_with_help_with_options(RenderOptions::default())
@@ -1367,8 +1447,13 @@ pub fn try_parse_args_from_with_options(
     render_options: RenderOptions,
 ) -> Result<Args, clap::error::Error> {
     let cmd = apply_custom_help(Args::command(), render_options);
-    let matches = cmd.try_get_matches_from(args)?;
-    Args::from_arg_matches(&matches).map_err(|e| e.into())
+    let argv: Vec<_> = args.into_iter().collect();
+    let matches = cmd.try_get_matches_from(&argv)?;
+    let mut parsed = Args::from_arg_matches(&matches)?;
+    if let Some(Commands::Dev { args } | Commands::Build { args }) = &mut parsed.command {
+        vp_shared::restore_leading_arg_separator(&argv, args);
+    }
+    Ok(parsed)
 }
 
 #[cfg(test)]
@@ -1415,51 +1500,15 @@ mod tests {
     }
 
     #[test]
-    fn test_sanitize_task_current_prefix() {
-        use std::ffi::OsStr;
-        for (input, expected) in [
-            ("test\\:u", "test:u"),
-            ("pkg\\#test\\:u", "pkg#test:u"),
-            ("'test:unit'", "test:unit"),
-            ("\"pkg#build\"", "pkg#build"),
-        ] {
-            assert_eq!(super::sanitize_task_current_prefix(OsStr::new(input)), expected);
+    fn list_remote_sort_completions_describe_both_directions() {
+        let mut cmd = super::command_for_completion();
+        let args = ["vp", "env", "list-remote", "--sort", ""].map(Into::into);
+        let candidates = clap_complete::engine::complete(&mut cmd, args.into(), 4, None).unwrap();
+
+        for (value, direction) in [("asc", "ascending"), ("desc", "descending")] {
+            let candidate = candidates.iter().find(|c| c.get_value() == value).unwrap();
+            assert!(candidate.get_help().is_some_and(|help| help.to_string().contains(direction)));
         }
-    }
-
-    #[test]
-    fn test_parse_task_completion_lines() {
-        let stdout = concat!(
-            "  build: Run project build: vite build --mode:prod\n",
-            "  test:unit: Run unit tests\n",
-            "  pkg#test:unit: Workspace unit tests\n",
-            "  //: Root comment\n",
-            "  pkg#//: Workspace comment\n",
-            "  rolldown## Scrips for docs #: echo 1\n",
-            "# Global comment: echo 2\n",
-            "  invalid task with spaces: echo 3\n",
-            "  empty_desc: \n",
-        );
-
-        let complete = |cur| {
-            super::parse_task_completion_lines(stdout, cur)
-                .into_iter()
-                .map(|c| c.get_value().to_string_lossy().to_string())
-                .collect::<Vec<_>>()
-        };
-
-        // Comments and space-separated task names are filtered
-        assert_eq!(complete(""), vec!["build", "test:unit", "pkg#test:unit", "empty_desc"]);
-        assert_eq!(complete("test:"), vec!["test:unit"]);
-        assert!(complete("nonexistent").is_empty());
-
-        // Help descriptions: colons preserved and empty desc omitted
-        let all = super::parse_task_completion_lines(stdout, "");
-        assert_eq!(
-            all[0].get_help().map(|h| h.to_string()),
-            Some("Run project build: vite build --mode:prod".into())
-        );
-        assert_eq!(all[3].get_help(), None);
     }
 
     #[test]
@@ -1477,6 +1526,14 @@ mod tests {
     fn raw_subcommand_is_none_without_a_subcommand() {
         assert_eq!(raw_subcommand(&argv(&["vp"])), None);
         assert_eq!(raw_subcommand(&argv(&["vp", "--version"])), None);
+    }
+
+    #[test]
+    fn upgrade_check_conflicts_with_rollback() {
+        for [first, second] in [["--check", "--rollback"], ["--rollback", "--check"]] {
+            let err = try_parse_args_from(argv(&["vp", "upgrade", first, second])).unwrap_err();
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
     }
 
     #[test]
@@ -1595,48 +1652,5 @@ mod tests {
     #[test]
     fn unknown_subcommand_does_not_suppress_header() {
         assert!(!should_suppress_header_for_subcommand("test", &["--lsp".to_string()]));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn system_npm_version_is_read_from_its_package_without_running_it() {
-        use std::os::unix::fs::PermissionsExt;
-
-        use super::system_package_manager;
-
-        // A Node.js install. Running npm-cli.js fails, so a spawned `npm --version` would
-        // return `None`.
-        //
-        // <root>/
-        // ├── bin/npm -> ../lib/node_modules/npm/bin/npm-cli.js
-        // └── lib/node_modules/npm/
-        //     ├── package.json      {"name":"npm","version":"10.9.2"}
-        //     └── bin/npm-cli.js    exit 1
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let package = root.join("lib/node_modules/npm");
-        std::fs::create_dir_all(package.join("bin")).unwrap();
-        std::fs::write(package.join("package.json"), r#"{"name":"npm","version":"10.9.2"}"#)
-            .unwrap();
-        let cli = package.join("bin/npm-cli.js");
-        std::fs::write(&cli, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::create_dir_all(root.join("bin")).unwrap();
-        std::os::unix::fs::symlink("../lib/node_modules/npm/bin/npm-cli.js", root.join("bin/npm"))
-            .unwrap();
-        let npm = vt_path::AbsolutePathBuf::new(root.join("bin/npm")).unwrap();
-
-        let manager = system_package_manager(vp_pm_cli::PackageManagerType::Npm, &npm)
-            .await
-            .expect("npm's version is read without running npm");
-        // Scripts see the version in the user agent.
-        let context =
-            vp_pm_cli::LifecycleEnvContext { vp_version: "0.0.0".into(), node_version: None };
-        let user_agent = manager
-            .lifecycle_env_vars(&context)
-            .into_iter()
-            .find_map(|(name, value)| (name == "npm_config_user_agent").then_some(value))
-            .unwrap();
-        assert!(user_agent.to_string_lossy().starts_with("vp/0.0.0 npm/10.9.2 "), "{user_agent:?}");
     }
 }

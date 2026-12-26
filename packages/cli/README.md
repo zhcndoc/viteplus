@@ -7,7 +7,7 @@ This package provides the project-local version of Vite+. The global `vp` comman
 
 ---
 
-Vite+ is the unified entry point for local web development. It combines [Vite](https://vite.dev/), [Vitest](https://vitest.dev/), [Oxlint](https://oxc.rs/docs/guide/usage/linter.html), [Oxfmt](https://oxc.rs/docs/guide/usage/formatter.html), [Rolldown](https://rolldown.rs/), [tsdown](https://tsdown.dev/), and [Vite Task](https://github.com/voidzero-dev/vite-task) into one zero-config toolchain that also manages runtime and package manager workflows:
+Vite+ is the unified entry point for local web development. It combines [Vite](https://vite.dev/), [Vitest](https://vitest.dev/), [Oxlint](https://oxc.rs/docs/guide/usage/linter.html), [Oxfmt](https://oxc.rs/docs/guide/usage/formatter.html), [tsrs](https://oxc.rs/docs/guide/usage/typechecker.html), [oxc-node](https://oxc.rs/docs/guide/usage/oxc-node.html), [Rolldown](https://rolldown.rs/), [tsdown](https://tsdown.dev/), and [Vite Task](https://github.com/voidzero-dev/vite-task) into one zero-config toolchain that also manages runtime and package manager workflows:
 
 - **`vp env`:** Manage Node.js and package managers globally and per project
 - **`vp install`:** Install dependencies with automatic package manager detection
@@ -131,7 +131,7 @@ Vite+ automatically wraps your package manager (pnpm, npm, Yarn, or Bun) based o
 
 - **add** - Add packages to dependencies
 - **remove** (`rm`, `un`, `uninstall`) - Remove packages from dependencies
-- **update** (`up`) - Update packages to latest versions
+- **update** (`up`) - Update packages
 - **dedupe** - Deduplicate dependencies
 - **outdated** - Check outdated packages
 - **list** (`ls`) - List installed packages
@@ -191,6 +191,10 @@ Set `<setup-vp-version>` to an exact version from the [`setup-vp` releases page]
 See [Automatic Version Updates](https://viteplus.dev/guide/ci#automatic-version-updates) to configure Dependabot or Renovate.
 
 #### Manual Installation & Migration
+
+Without global `vp`, run `npx --package=vite-plus vp migrate --no-interactive` (add `--no-hooks --no-agent --no-editor` to skip optional setup files) before adding `vite-plus` to `package.json`.
+
+Full bundled documentation lives in `node_modules/vite-plus/docs/` — start with `docs/guide/migrate.md` for the manual migration checklist. Rewrite `vite` config imports to `vite-plus`, `vitest` test imports to `vite-plus/test` (and `vitest/reporters` or `vitest/coverage` to `vite-plus/test/node`), `tsdown` imports to `vite-plus/pack`, and `tsx` commands to `vpx`. Migrating from Vitest 4 also requires reviewing Vitest 5 breaking changes in `docs/guide/vitest-v5.md` (matcher generics `Assertion<R, T>` / `Matchers<R, T>`, `jest-dom` types, unawaited `resolves`/`rejects`, and `perFile` coverage thresholds). Migrating from Jest requires manual work — follow `docs/guide/migrate-jest.md` (`jest.config.*` to `test` in `vite.config.ts`, `jest.*` to `vi` from `vite-plus/test`, and removing Jest packages).
 
 If you are manually migrating a project to Vite+, install these dev dependencies first:
 

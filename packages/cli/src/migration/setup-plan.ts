@@ -1,20 +1,23 @@
 import { styleText } from 'node:util';
 
-import * as prompts from '@voidzero-dev/vite-plus-prompts';
+import { log as promptLog } from '@voidzero-dev/vite-plus-prompts';
 
-import { PackageManager, type WorkspacePackage } from '../types/index.ts';
+import type { PackageManager } from '../types/index.ts';
+import type { WorkspacePackage } from '../types/index.ts';
 import {
   detectAgentConflicts,
   detectExistingAgentTargetPaths,
   selectAgentTargetPaths,
 } from '../utils/agent.ts';
+import { select as promptSelect } from '../utils/cli-prompts.ts';
+import type { EditorId } from '../utils/editor.ts';
 import {
   detectEditorConflicts,
-  type EditorId,
   isJsonLikeFile,
+  promptEditorConflict,
   selectEditor,
 } from '../utils/editor.ts';
-import { cancelAndExit, promptGitHooks } from '../utils/prompts.ts';
+import { promptGitHooks } from '../utils/prompts.ts';
 import { log, muted } from '../utils/terminal.ts';
 import {
   confirmEslintMigration,
@@ -34,7 +37,7 @@ import type { MigrationOptions } from './options.ts';
 
 export interface MigrationSetupPlan {
   shouldSetupHooks: boolean;
-  selectedAgentTargetPaths?: string[];
+  selectedAgentTargetPaths?: Array<string>;
   agentConflictDecisions: Map<string, 'append' | 'skip'>;
   selectedEditor?: EditorId;
   editorConflictDecisions: Map<string, 'merge' | 'skip'>;
@@ -46,7 +49,7 @@ async function collectGitHooksDecision(
   rootDir: string,
   packageManager: PackageManager | undefined,
   options: MigrationOptions,
-  packages: readonly WorkspacePackage[] = [],
+  packages: ReadonlyArray<WorkspacePackage> = [],
 ): Promise<boolean> {
   const hasExistingHooks = options.hooks === undefined && hasExistingViteHooksPolicy(rootDir);
   if (hasExistingHooks && isViteHooksSetupComplete(rootDir)) {
@@ -60,7 +63,7 @@ async function collectGitHooksDecision(
   }
   const reason = preflightGitHooksSetup(rootDir, packageManager, packages);
   if (reason) {
-    prompts.log.warn(`⚠ ${reason}`);
+    promptLog.warn(`⚠ ${reason}`);
     return false;
   }
   return true;
@@ -70,7 +73,7 @@ async function collectAgentInstructionPlan(
   rootDir: string,
   options: MigrationOptions,
 ): Promise<{
-  selectedAgentTargetPaths?: string[];
+  selectedAgentTargetPaths?: Array<string>;
   agentConflictDecisions: Map<string, 'append' | 'skip'>;
 }> {
   const existingAgentTargetPaths =
@@ -83,7 +86,6 @@ async function collectAgentInstructionPlan(
       : await selectAgentTargetPaths({
           interactive: options.interactive,
           agent: options.agent,
-          onCancel: () => cancelAndExit(),
         });
 
   const agentConflicts = await detectAgentConflicts({
@@ -93,7 +95,7 @@ async function collectAgentInstructionPlan(
   const agentConflictDecisions = new Map<string, 'append' | 'skip'>();
   for (const conflict of agentConflicts) {
     if (options.interactive) {
-      const action = await prompts.select({
+      const action = await promptSelect({
         message:
           `Agent instructions already exist at ${conflict.targetPath}.\n  ` +
           styleText(
@@ -106,9 +108,6 @@ async function collectAgentInstructionPlan(
         ],
         initialValue: 'skip' as const,
       });
-      if (prompts.isCancel(action)) {
-        cancelAndExit();
-      }
       agentConflictDecisions.set(conflict.targetPath, action);
     } else {
       agentConflictDecisions.set(conflict.targetPath, 'skip');
@@ -128,7 +127,6 @@ async function collectEditorConfigPlan(
   const selectedEditor = await selectEditor({
     interactive: options.interactive,
     editor: options.editor,
-    onCancel: () => cancelAndExit(),
   });
 
   const editorConflicts = detectEditorConflicts({
@@ -138,26 +136,10 @@ async function collectEditorConfigPlan(
   const editorConflictDecisions = new Map<string, 'merge' | 'skip'>();
   for (const conflict of editorConflicts) {
     if (options.interactive) {
-      const action = await prompts.select({
-        message:
-          `${conflict.displayPath} already exists.\n  ` +
-          styleText(
-            'gray',
-            'Vite+ adds editor settings for the built-in linter and formatter. Merge adds new keys without overwriting existing ones.',
-          ),
-        options: [
-          {
-            label: 'Merge',
-            value: 'merge' as const,
-            hint: 'Merge new settings into existing file',
-          },
-          { label: 'Skip', value: 'skip' as const, hint: 'Leave existing file unchanged' },
-        ],
-        initialValue: 'skip' as const,
+      const action = await promptEditorConflict({
+        displayPath: conflict.displayPath,
+        editorId: selectedEditor,
       });
-      if (prompts.isCancel(action)) {
-        cancelAndExit();
-      }
       editorConflictDecisions.set(conflict.fileName, action);
     } else {
       // Non-JSON files (e.g. JetBrains XML) can't be merged, so only skip them here.
@@ -174,7 +156,7 @@ async function collectEditorConfigPlan(
 async function collectEslintMigrationDecision(
   rootDir: string,
   options: MigrationOptions,
-  packages?: WorkspacePackage[],
+  packages?: Array<WorkspacePackage>,
 ): Promise<{ migrateEslint: boolean; eslintConfigFile?: string }> {
   const eslintProject = detectEslintProject(rootDir, packages);
   const incompatibleEslintIntegration = detectIncompatibleEslintIntegration(rootDir, packages);
@@ -192,7 +174,7 @@ async function collectEslintMigrationDecision(
   } else if (eslintProject.hasDependency && eslintProject.configFile) {
     migrateEslint = await confirmEslintMigration(options.interactive);
   } else if (eslintProject.hasDependency) {
-    warnPackageLevelEslint();
+    warnPackageLevelEslint(rootDir, packages);
   }
 
   return { migrateEslint, eslintConfigFile: eslintProject.configFile };
@@ -204,7 +186,7 @@ async function collectEslintMigrationDecision(
 export async function collectTsupMigrationDecision(
   rootDir: string,
   options: MigrationOptions,
-  packages?: WorkspacePackage[],
+  packages?: Array<WorkspacePackage>,
 ): Promise<{ migrateTsup: boolean; tsupConfigFile?: string }> {
   const tsupProject = detectTsupProject(rootDir, packages);
   let migrateTsup = false;
@@ -221,7 +203,7 @@ export async function collectMigrationSetupPlan(
   rootDir: string,
   packageManager: PackageManager | undefined,
   options: MigrationOptions,
-  packages?: WorkspacePackage[],
+  packages?: Array<WorkspacePackage>,
   includeEslint = true,
 ): Promise<MigrationSetupPlan> {
   const shouldSetupHooks = await collectGitHooksDecision(

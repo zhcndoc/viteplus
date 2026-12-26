@@ -2,45 +2,89 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
+import { findMaxSatisfying, satisfies } from 'verkit';
+
+import { isJsonObject, isObjectValue } from '../../packages/cli/src/utils/json-value.ts';
+import { readJsonObject } from '../../scripts/json.ts';
+
 type DependencyField = 'dependencies' | 'optionalDependencies';
+
+// Core's direct rolldown-plugin-dts can differ from the copy bundled with tsdown.
+function resolveBundledDtsPlugin(root: string): string {
+  const coreRequire = createRequire(join(root, 'packages/core/package.json'));
+  const tsdownRequire = createRequire(coreRequire.resolve('tsdown/package.json'));
+  return tsdownRequire.resolve('rolldown-plugin-dts/package.json');
+}
 
 export function getBundledDependencyRanges(
   root: string,
-): { name: string; field: DependencyField; range: string }[] {
-  // Core's direct rolldown-plugin-dts can differ from the copy bundled with tsdown.
-  const coreRequire = createRequire(join(root, 'packages/core/package.json'));
-  const tsdownRequire = createRequire(coreRequire.resolve('tsdown/package.json'));
-  const pluginPath = tsdownRequire.resolve('rolldown-plugin-dts/package.json');
+): Array<{ name: string; field: DependencyField; range: string }> {
+  const pluginPath = resolveBundledDtsPlugin(root);
   const vitePath = join(root, 'vite/packages/vite/package.json');
   // These packages stay external in packages/core/build.ts. Follow their
   // bundled consumers rather than independently selecting the latest releases.
-  const sources: { path: string; field: DependencyField; names: string[] }[] = [
-    { path: pluginPath, field: 'dependencies', names: ['yuku-parser'] },
-    { path: vitePath, field: 'dependencies', names: ['postcss'] },
-    { path: vitePath, field: 'optionalDependencies', names: ['fsevents'] },
+  const sources: Array<{ path: string; field: DependencyField; name: string }> = [
+    { path: pluginPath, field: 'dependencies', name: 'yuku' },
+    { path: vitePath, field: 'dependencies', name: 'postcss' },
+    { path: vitePath, field: 'optionalDependencies', name: 'fsevents' },
+    { path: vitePath, field: 'optionalDependencies', name: 'napi-windows-process-start-time' },
   ];
-  return sources.flatMap(({ path, field, names }) => {
-    const pkg = JSON.parse(readFileSync(path, 'utf8')) as Partial<
-      Record<DependencyField, Record<string, string>>
-    >;
-    return names.map((name) => {
-      let range = pkg[field]?.[name];
-      if (typeof range !== 'string' || range.trim() === '') {
-        throw new Error(`Missing ${field}.${name} in ${path}; review core's externals`);
+  return sources.map(({ path, field, name }) => {
+    const dependencies = readJsonObject(path)[field];
+    let range = isObjectValue(dependencies) ? dependencies[name] : undefined;
+    if (typeof range !== 'string' || range.trim() === '') {
+      throw new Error(`Missing ${field}.${name} in ${path}; review core's externals`);
+    }
+    if (name === 'yuku') {
+      // Pin the native compiler to the exact version resolved by the bundled plugin.
+      const yukuPath = createRequire(path).resolve('yuku/package.json');
+      const { version } = readJsonObject(yukuPath);
+      if (typeof version !== 'string' || version.trim() === '') {
+        throw new Error(`Missing version in ${yukuPath}; review core's externals`);
       }
-      if (name === 'yuku-parser') {
-        // The AST helpers and codegen are bundled. Pin the runtime parser to
-        // the exact version resolved by the same plugin so it cannot drift.
-        const parserPath = createRequire(path).resolve('yuku-parser/package.json');
-        const { version } = JSON.parse(readFileSync(parserPath, 'utf8')) as { version?: unknown };
-        if (typeof version !== 'string' || version.trim() === '') {
-          throw new Error(`Missing version in ${parserPath}; review core's externals`);
-        }
-        range = version;
-      }
-      return { name, field, range };
-    });
+      range = version;
+    }
+    return { name, field, range };
   });
+}
+
+// Native declaration emit through the `typescript` package starts with TypeScript 7.1.
+const NATIVE_DTS_TYPESCRIPT_RANGE = '>=7.1.0-0';
+// Prefer the stable release. Daily `next` builds would change the migration
+// target on every run.
+const TYPESCRIPT_RELEASE_TAGS = [['latest'], ['rc', 'beta']];
+
+/**
+ * Selects the TypeScript release that `vp migrate` installs for native declaration
+ * emit: the stable release when the bundled rolldown-plugin-dts accepts it,
+ * otherwise the newest accepted rc or beta release.
+ */
+export function selectNativeDtsTypeScript(
+  root: string,
+  distTags: Readonly<Record<string, string>>,
+): string {
+  const pluginPath = resolveBundledDtsPlugin(root);
+  const peers = readJsonObject(pluginPath).peerDependencies;
+  const peerRange = isObjectValue(peers) ? peers.typescript : undefined;
+  if (typeof peerRange !== 'string' || peerRange.trim() === '') {
+    throw new Error(`Missing peerDependencies.typescript in ${pluginPath}`);
+  }
+  // Accept prereleases for the minimum only. The plugin's peer range must accept the
+  // release under standard semver matching, which npm applies to peer dependencies.
+  const options = { includePrerelease: true };
+  for (const tags of TYPESCRIPT_RELEASE_TAGS) {
+    const releases = tags
+      .flatMap((tag) => distTags[tag] ?? [])
+      .filter((version) => satisfies(version, NATIVE_DTS_TYPESCRIPT_RANGE, options));
+    const version = findMaxSatisfying(releases, peerRange);
+    if (version) {
+      return version;
+    }
+  }
+  throw new Error(
+    `No TypeScript ${TYPESCRIPT_RELEASE_TAGS.flat().join(', ')} release matches both ` +
+      `${NATIVE_DTS_TYPESCRIPT_RANGE} and the bundled plugin's range ${peerRange}`,
+  );
 }
 
 const STABLE_VERSION_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -131,14 +175,11 @@ export async function getPnpmInstallerIntegrity(version: string): Promise<string
   if (!response.ok) {
     throw new Error(`Failed to fetch pnpm ${version}: ${response.status} ${response.statusText}`);
   }
-  const data = (await response.json()) as {
-    version?: unknown;
-    dist?: { integrity?: unknown };
-  } | null;
-  if (data?.version !== version) {
+  const data: unknown = await response.json();
+  if (!isJsonObject(data) || data.version !== version) {
     throw new Error(`Invalid npm response for pnpm ${version}: version mismatch`);
   }
-  const integrity = data.dist?.integrity;
+  const integrity = isObjectValue(data.dist) ? data.dist.integrity : undefined;
   const match = typeof integrity === 'string' && /^sha512-([A-Za-z0-9+/]{86}==)$/.exec(integrity);
   if (!match) {
     throw new Error(`Invalid npm response for pnpm ${version}: expected SHA-512 dist.integrity`);
@@ -151,14 +192,10 @@ export async function getPnpmInstallerIntegrity(version: string): Promise<string
   return `sha512.${digest.toString('hex')}`;
 }
 
-export function updatePnpmInstallerPins(
-  root: string,
-  version: string,
-  integrity: string,
-): { oldVersion: string; oldIntegrity: string } {
+export function updatePnpmInstallerPins(root: string, version: string, integrity: string) {
   const files = [
     {
-      path: 'crates/vp_setup/src/install.rs',
+      path: 'crates/vp_pm_cli/src/package_manager/bootstrap.rs',
       pattern: /const PINNED_PNPM_VERSION: &str = "([^"]+)";/g,
     },
     {
@@ -205,7 +242,7 @@ export function updatePnpmInstallerPins(
     );
   }
   const oldIntegrity = integrityMatches[0][1];
-  installer.updated = installer.updated.replace(integrityPattern, (match: string) =>
+  installer.updated = installer.updated.replaceAll(integrityPattern, (match: string) =>
     match.replace(oldIntegrity, integrity),
   );
   // Validate every copy before writing so a stale pattern cannot leave partial pins.

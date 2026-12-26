@@ -103,18 +103,9 @@ vp install <PACKAGES>... [OPTIONS]
 -> vp add <PACKAGES>... [OPTIONS]
 ```
 
-##### 仅使用 npm cli 安装全局包
+##### 安装全局包
 
-对于全局包，我们将仅使用 npm cli（除了 bun，它原生支持 `bun add -g`）。
-
-> 因为 yarn 在 [version>=2.x](https://yarnpkg.com/migration/guide#use-yarn-dlx-instead-of-yarn-global) 上不支持全局包安装，而且 pnpm 的全局安装存在一些 bug，例如 `wrong bin file` 问题。
-
-```bash
-vp install -g <PACKAGES>...
-vp add -g <PACKAGES>...
-
--> npm install -g <PACKAGES>...
-```
+`vp add -g` 和 `vp install -g` 使用[全局包安装器](./env-command.md#installation-flow)。它会在运行 `npm install -g` 前逐一检查请求的包能否复用。
 
 #### 移除命令
 
@@ -199,7 +190,7 @@ vp remove -g typescript                # 移除全局包
 基于 pnpm 的 filter 语法：
 
 | 模式         | 说明                   | 示例                                   |
-| ------------ | ---------------------- | -------------------------------------- |
+| ------------ | ------------------------ | ------------------------------------------ |
 | `<pkg-name>` | 精确包名               | `--filter app`                         |
 | `<pattern>*` | 通配符匹配             | `--filter "app*"` 匹配 app、app-web     |
 | `@<scope>/*` | scope 匹配             | `--filter "@myorg/*"`                  |
@@ -1273,7 +1264,7 @@ vp add "@myorg/utils@workspace:^" --filter app
 ### 包管理器兼容性
 
 | 功能                       | pnpm              | yarn                 | npm                     | bun              | 说明                     |
-| -------------------------- | ----------------- | -------------------- | ----------------------- | ---------------- | ------------------------ |
+| -------------------------- | ------------------ | --------------------- | ----------------------- | ---------------- | ------------------------ |
 | `--filter <pattern>`       | ✅ 原生支持       | ⚠️ `workspace <name>` | ⚠️ `--workspace <name>` | ❌ 不支持         | 语法不同                 |
 | 多个过滤器                 | ✅ 可重复使用 flag | ❌ 仅支持单个         | ⚠️ 有限                 | ❌ 不支持         | pnpm 最灵活              |
 | 通配符模式                 | ✅ 完整支持       | ⚠️ 有限               | ❌ 不支持通配符         | ❌ 不支持         | pnpm 最佳                |

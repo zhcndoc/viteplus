@@ -6,13 +6,14 @@
 //! 3. Tool execution (core shims and package binaries)
 
 use vp_command::FirstPathMatch;
+use vp_js_runtime::NodeProvider;
 use vp_pm_cli::{PackageManagerType, ensure_package_manager_bin};
 use vp_shared::{PrependOptions, ToolPathEnv, env_vars, output};
 use vt_path::{AbsolutePath, AbsolutePathBuf, current_dir};
 
 use super::{
     cache::{self, ResolveCache, ResolveCacheEntry},
-    exec, is_core_shim_tool,
+    exec, is_core_shim_tool, npm_launcher,
 };
 use crate::{
     commands::{
@@ -26,6 +27,7 @@ use crate::{
             bin_lock,
             install::{extract_binaries, is_protected_shim},
         },
+        shell::abbreviate_home_path,
     },
     error::Error,
 };
@@ -206,6 +208,49 @@ fn get_npm_global_prefix(
     node_dir.clone()
 }
 
+/// Whether npm's effective `dry-run` setting was enabled for an install, or
+/// `None` when npm cannot report it.
+///
+/// The probe receives the install's own arguments, so npm applies the same
+/// global mode, config files (`--userconfig`, global-only npmrc lookup), and
+/// flag parsing (`--dry-run false`, `--no-dry-run`, abbreviations) as it did
+/// for the install. The subcommand and package specs become extra keys, so
+/// npm prints one `key=value` line per key, starting with `dry-run`.
+fn npm_dry_run_enabled(
+    args: &[String],
+    npm_path: &AbsolutePath,
+    env: &ToolPathEnv,
+) -> Option<bool> {
+    let output = std::process::Command::new(npm_path.as_path())
+        .args(["config", "get", "dry-run"])
+        .args(args)
+        .envs(env.clone().into_envs())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    npm_dry_run_from_config_output(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+/// Read the `dry-run=<value>` line that `npm config get dry-run <keys...>` prints.
+fn npm_dry_run_from_config_output(stdout: &str) -> Option<bool> {
+    stdout.lines().find_map(|line| line.strip_prefix("dry-run=")).map(npm_config_bool)
+}
+
+/// Parse a boolean npm config value the way npm does. `npm config get` prints
+/// environment and npmrc values before npm converts them to booleans, such as
+/// `1` for `NPM_CONFIG_DRY_RUN=1`. npm first reads `undefined` (case-sensitive)
+/// as no value. Its option parser (nopt) then makes numbers true when nonzero,
+/// `false` and `null` false, and any other string true.
+fn npm_config_bool(value: &str) -> bool {
+    let value = value.trim();
+    if let Ok(number) = value.parse::<f64>() {
+        return number != 0.0;
+    }
+    !matches!(value, "" | "false" | "null" | "undefined")
+}
+
 /// After npm install -g completes, check if installed binaries are on PATH.
 ///
 /// First determines the actual npm global bin directory (which may differ from the
@@ -292,16 +337,27 @@ fn check_npm_global_install_result(
                     if config.source == BinSource::Vp {
                         // Managed by vp install -g — warn about the conflict
                         managed_conflicts.push((bin_name, config.package.clone()));
-                    } else if config.source == BinSource::Npm && config.package != package_name {
-                        // Link exists from a different npm package — recreate link for new owner.
-                        // The old symlink points at the previous package's binary; we must
-                        // replace it so it resolves to the new package's binary in npm's bin dir.
+                    } else if config.source == BinSource::Npm {
+                        // Recreate the link when a different npm package now owns the binary,
+                        // or when a reinstall under another Node.js version put the binary
+                        // in a different npm bin dir. Otherwise the link keeps launching the
+                        // previous binary.
                         #[cfg(unix)]
                         let source_path = npm_bin_dir.join(&bin_name);
                         #[cfg(windows)]
                         let source_path = npm_bin_dir.join(vt_str::format!("{bin_name}.cmd"));
 
-                        if source_path.as_path().exists() {
+                        let same_owner = config.package == package_name;
+                        if source_path.as_path().exists()
+                            && !(same_owner
+                                && npm_bin_link_targets(&bin_dir, &bin_name, &source_path))
+                        {
+                            if same_owner && config.node_version != node_version {
+                                output::note(&vt_str::format!(
+                                    "Moving '{bin_name}' from Node.js {} to {node_version}",
+                                    config.node_version
+                                ));
+                            }
                             let _ = std::fs::remove_file(shim_path.as_path());
                             create_bin_link(
                                 &bin_dir,
@@ -362,8 +418,14 @@ fn check_npm_global_install_result(
         let bin_display = bin_list.join(", ");
 
         output::raw(&vt_str::format!("'{bin_display}' is not available on your PATH."));
-        output::raw_inline("Create a link in ~/.vite-plus/bin/ to make it available? [Y/n] ");
+        output::raw_inline(&vt_str::format!(
+            "Create a link in {} to make it available? [Y/n] ",
+            abbreviate_home_path(&bin_dir, &vp_shared::EnvConfig::get().user_home)
+        ));
         let _ = std::io::Write::flush(&mut std::io::stdout());
+        if std::env::var(env_vars::VP_EMIT_MILESTONES).as_deref() == Ok("1") {
+            vt_pty_terminal_test_client::mark_milestone("confirm:npm-link:ready");
+        }
 
         let mut input = String::new();
         let confirmed = std::io::stdin().read_line(&mut input).is_ok();
@@ -422,6 +484,27 @@ fn link_missing_npm_bins(
         if source_path.as_path().exists() {
             create_bin_link(bin_dir, bin_name, source_path, package_name, node_version);
         }
+    }
+}
+
+/// Whether the existing npm bin link in `bin_dir` launches `source_path`.
+fn npm_bin_link_targets(
+    bin_dir: &AbsolutePath,
+    bin_name: &str,
+    source_path: &AbsolutePath,
+) -> bool {
+    #[cfg(unix)]
+    {
+        std::fs::read_link(bin_dir.join(bin_name).as_path())
+            .is_ok_and(|target| target == source_path.as_path())
+    }
+
+    #[cfg(windows)]
+    {
+        // `create_bin_link` writes the quoted source path into the `.cmd` wrapper.
+        let quoted_source = vt_str::format!("\"{}\"", source_path.as_path().display());
+        std::fs::read_to_string(bin_dir.join(vt_str::format!("{bin_name}.cmd")).as_path())
+            .is_ok_and(|content| content.contains(quoted_source.as_str()))
     }
 }
 
@@ -706,11 +789,18 @@ async fn resolve_package_manager_tool(
 
     let bin_name = expected_type.bin_name_for_tool(tool);
     let bin_path =
-        ensure_package_manager_bin(expected_type, &version, hash.as_deref(), bin_name).await?;
+        ensure_package_manager_bin(cwd, expected_type, &version, hash.as_deref(), bin_name).await?;
     Ok(Some(bin_path))
 }
 
 /// Prepare the child PATH for a JS tool running on the selected Node.js.
+///
+/// `managed_version` is the version of a managed Node.js, or `None` when
+/// `node_bin_dir` belongs to the system.
+///
+/// A system-first npm on PATH keeps its position, as in the shell. Neither the
+/// npm bundled with a managed Node.js nor the npm that the project pins goes
+/// before it.
 ///
 /// `VP_ENV_FORBIDDEN=1` adds no directories: a resolved system directory may
 /// be a canonical path missing from PATH, and adding it would reorder the
@@ -720,12 +810,28 @@ async fn resolve_package_manager_tool(
 async fn prepare_js_child_path(
     cwd: &AbsolutePath,
     node_bin_dir: &AbsolutePath,
+    managed_version: Option<&str>,
     mut env: ToolPathEnv,
 ) -> Result<ToolPathEnv, Error> {
     if vp_shared::EnvConfig::get().env_forbidden {
         return Ok(env);
     }
-    env.prepend(node_bin_dir, &["node"], PrependOptions::default())?;
+    // Look npm up before the bin directory of Node.js, and its bundled npm, is added.
+    let system_npm = find_system_first_npm(&config::load_config().await?, env.path(), cwd);
+    if system_npm.is_some()
+        && let Some(version) = managed_version
+    {
+        let runtime =
+            vp_js_runtime::JsRuntime::managed(vp_js_runtime::JsRuntimeType::Node, version);
+        keep_selected_node_first(&mut env, &runtime, system_npm.as_deref(), cwd)?;
+        return Ok(env);
+    }
+    // System Node is already reachable; promoting its directory also promotes unrelated tools.
+    let node_options = PrependOptions { dedupe_anywhere: managed_version.is_none() };
+    env.prepend(node_bin_dir, &["node"], node_options)?;
+    if system_npm.is_some() {
+        return Ok(env);
+    }
     if let Some(npm_path) = resolve_package_manager_tool(cwd, "npm").await? {
         if let Some(bin_dir) = npm_path.parent() {
             env.prepend(bin_dir, PackageManagerType::Npm.bin_names(), PrependOptions::default())?;
@@ -741,9 +847,69 @@ async fn prepare_js_child_path(
                 node_bin_dir.join(name).as_path().is_file()
             })
             .collect();
-        env.prepend(node_bin_dir, &tools, PrependOptions::default())?;
+        env.prepend(node_bin_dir, &tools, node_options)?;
     }
     Ok(env)
+}
+
+/// Find the npm on `path` that keeps its position there: npm is system-first,
+/// and the first npm on `path` is from outside Vite+.
+///
+/// It wins over the npm bundled with a managed Node.js and over the npm that
+/// the project pins, whichever package manager the project selects. Call this
+/// before the bin directory of a managed Node.js is added to `path`.
+pub(crate) fn find_system_first_npm(
+    config: &config::Config,
+    path: &std::ffi::OsStr,
+    cwd: &AbsolutePath,
+) -> Option<AbsolutePathBuf> {
+    if config.package_manager_shim_mode_for(PackageManagerType::Npm) != ShimMode::SystemFirst {
+        return None;
+    }
+    find_system_tool_on_path_in("npm", path, cwd).filter(|path| is_outside_vite_plus(path))
+}
+
+/// Keep the `node` of `runtime` first on the child PATH.
+///
+/// The directory of a system package manager can also contain `node`. The bin
+/// directory of `runtime` before it would replace the system npm too, so only
+/// `node` goes first. The bin directory goes last, where its other tools, such
+/// as Corepack and packages that npm installed there, stay available.
+///
+/// A `system_npm` that starts a fixed Node.js gets a launcher on PATH that runs
+/// it on the selected `node`. Returns the directory of that launcher, for a
+/// caller that starts npm by path.
+pub(crate) fn keep_selected_node_first(
+    child_env: &mut ToolPathEnv,
+    runtime: &vp_js_runtime::JsRuntime,
+    system_npm: Option<&AbsolutePath>,
+    cwd: &AbsolutePath,
+) -> Result<Option<AbsolutePathBuf>, Error> {
+    let launcher_dir = system_npm.and_then(|npm| {
+        npm_launcher::create(npm).unwrap_or_else(|error| {
+            tracing::debug!("Failed to write a launcher for {npm:?}: {error}");
+            None
+        })
+    });
+    if let Some(dir) = &launcher_dir {
+        // The launcher runs the system npm, so do not record npm as an injected tool.
+        child_env.prepend(dir, &[], PrependOptions::default())?;
+    }
+    let bin_dir = runtime.get_bin_prefix();
+    if vp_command::resolve_bin("node", Some(child_env.path()), cwd)
+        .is_ok_and(|node| node.parent() == Some(bin_dir.as_absolute_path()))
+    {
+        // PATH stays the same; record `node` for the children.
+        child_env.prepend(bin_dir, &["node"], PrependOptions { dedupe_anywhere: true })?;
+        return Ok(launcher_dir);
+    }
+    let node_dir = runtime.create_binary_only_dir().unwrap_or_else(|error| {
+        tracing::debug!("Failed to link the selected Node.js: {error}");
+        bin_dir.clone()
+    });
+    child_env.prepend(node_dir, &["node"], PrependOptions::default())?;
+    child_env.append(bin_dir)?;
+    Ok(launcher_dir)
 }
 
 /// Whether `VP_ENV_FORBIDDEN=1` restricts `tool` to the system.
@@ -771,11 +937,14 @@ struct CoreToolSelection {
 
 /// Select Node.js and `tool` for a core shim and prepare the child PATH.
 ///
+/// The project in `project_dir` selects the package manager.
+///
 /// On failure, returns the user-facing messages, each printed with a `vp: `
 /// prefix. This function never executes the tool, so it can be tested directly.
 async fn select_core_tool(
     tool: &str,
     cwd: &AbsolutePathBuf,
+    project_dir: &AbsolutePath,
     env: ToolPathEnv,
 ) -> Result<CoreToolSelection, Vec<String>> {
     // Ensure Node.js is installed and locate its binary for PATH preparation.
@@ -817,7 +986,7 @@ async fn select_core_tool(
 
     // Package managers use a matching project pin or their family-specific
     // fallback. Node and bundled npm tools come from the selected Node.js runtime.
-    let tool_path = match resolve_package_manager_tool(cwd, tool).await {
+    let tool_path = match resolve_package_manager_tool(project_dir, tool).await {
         Ok(Some(path)) => path,
         Ok(None) => {
             let (runtime_path, tool_path) =
@@ -837,7 +1006,8 @@ async fn select_core_tool(
         // Adding a missing tool must retain the parent's Node and npm precedence.
         env
     } else {
-        prepare_js_child_path(cwd, node_bin_dir, env)
+        let managed_version = resolution.as_ref().map(|resolution| resolution.version.as_str());
+        prepare_js_child_path(cwd, node_bin_dir, managed_version, env)
             .await
             .map_err(|error| vec![format!("Failed to prepare child process PATH: {error}")])?
     };
@@ -858,7 +1028,8 @@ async fn select_core_tool(
 /// The caller supplies the tool selections eligible for inheritance.
 /// Returns an exit code to be used with std::process::exit.
 pub async fn dispatch(tool: &str, args: &[String], env: ToolPathEnv) -> i32 {
-    tracing::debug!("dispatch: tool: {tool}, args: {:?}", args);
+    // Args can carry tokens or one-time passwords, so log only their count.
+    tracing::debug!(tool, arg_count = args.len(), "dispatch");
 
     // Handle vpx — standalone command, doesn't need recursion/bypass/shim-mode checks
     if tool == "vpx" {
@@ -923,16 +1094,22 @@ pub async fn dispatch(tool: &str, args: &[String], env: ToolPathEnv) -> i32 {
         }
     };
 
-    let CoreToolSelection { node_path, tool_path, resolution, child_env } =
-        match select_core_tool(tool, &cwd, env).await {
-            Ok(selection) => selection,
-            Err(messages) => {
-                for message in messages {
-                    eprintln!("vp: {message}");
-                }
-                return 1;
+    // The flags of a pnpm command decide which pnpm version runs it, and
+    // `--dir` names the project that declares the version. The child keeps the
+    // directory and the arguments, so pnpm applies `--dir` itself.
+    let line = vp_pm_cli::PnpmCommandLine::for_tool(tool, &cwd, args);
+    let project_dir = line.target_dir().unwrap_or_else(|| cwd.clone());
+    let selection =
+        vp_pm_cli::with_pnpm_command_line(line, select_core_tool(tool, &cwd, &project_dir, env));
+    let CoreToolSelection { node_path, tool_path, resolution, child_env } = match selection.await {
+        Ok(selection) => selection,
+        Err(messages) => {
+            for message in messages {
+                eprintln!("vp: {message}");
             }
-        };
+            return 1;
+        }
+    };
 
     // Save original PATH before we modify it - needed for npm global install check.
     // Only captured for npm to avoid unnecessary work on node/npx hot path.
@@ -959,7 +1136,20 @@ pub async fn dispatch(tool: &str, args: &[String], env: ToolPathEnv) -> i32 {
     if tool == "npm" {
         if let Some(parsed) = parse_npm_global_install(args) {
             let exit_code = exec::spawn_tool(&tool_path, args, child_env.clone());
-            if exit_code == 0 {
+            if exit_code != 0 {
+                return exit_code;
+            }
+            // A dry run changes no files in the npm prefix, so the links stay as they are.
+            // When npm cannot report the setting, do not guess that the install was real.
+            let Some(dry_run) = npm_dry_run_enabled(args, &tool_path, &child_env) else {
+                let config = vp_shared::EnvConfig::get();
+                output::note(&vt_str::format!(
+                    "Could not read npm's dry-run setting, so links in {} were not changed.",
+                    abbreviate_home_path(&config.dirs.bin, &config.user_home)
+                ));
+                return exit_code;
+            };
+            if !dry_run {
                 let node_dir = node_prefix_from_binary(&node_path);
                 let node_version = resolution.as_ref().map_or_else(
                     || read_node_version(&node_path).unwrap_or_else(|| "unknown".into()),
@@ -1077,7 +1267,9 @@ pub(crate) async fn package_binary_invocation(
     let node_bin_dir =
         node_path.parent().ok_or_else(|| "Node has no parent directory".to_string())?;
     let child_env = if let Ok(cwd) = current_dir() {
-        prepare_js_child_path(&cwd, node_bin_dir, env).await.map_err(|error| error.to_string())?
+        prepare_js_child_path(&cwd, node_bin_dir, Some(node_version), env)
+            .await
+            .map_err(|error| error.to_string())?
     } else {
         // As in `prepare_js_child_path`, VP_ENV_FORBIDDEN adds no directories.
         if !vp_shared::EnvConfig::get().env_forbidden {
@@ -1188,36 +1380,16 @@ async fn env_forbidden_shim_error(tool: &str) -> Option<Error> {
 
 /// Resolve version with caching.
 pub(crate) async fn resolve_with_cache(cwd: &AbsolutePathBuf) -> Result<ResolveCacheEntry, String> {
-    // Fast-path: VP_NODE_VERSION env var set by `vp env use`
-    // Skip all disk I/O for cache when session override is active
-    if let Some(env_version) = vp_shared::EnvConfig::get().node_version.as_deref() {
-        let env_version = env_version.trim();
-        if !env_version.is_empty() {
-            let provider = vp_js_runtime::NodeProvider::new();
-            let version = config::resolve_version_alias(env_version, &provider)
-                .await
-                .map_err(|e| e.to_string())?;
-            return Ok(ResolveCacheEntry {
-                version,
-                source: config::VERSION_ENV_VAR.to_string(),
-                project_root: None,
-                resolved_at: cache::now_timestamp(),
-                version_file_mtime: 0,
-                source_path: None,
-                is_range: false,
-            });
-        }
-    }
-
-    // Fast-path: session version file written by `vp env use`
-    if let Some(session_version) = config::read_session_version().await {
+    // Fast-path: a session override from `vp env use` skips the cache entirely.
+    if let Some(session) = config::resolve_session_version().await.map_err(|e| e.to_string())? {
         return Ok(ResolveCacheEntry {
-            version: session_version,
-            source: config::SESSION_VERSION_FILE.to_string(),
+            version: session.version,
+            project_version_spec: None,
+            source: session.source.to_string(),
             project_root: None,
             resolved_at: cache::now_timestamp(),
             version_file_mtime: 0,
-            source_path: None,
+            source_path: session.source_path.map(|path| path.as_path().display().to_string()),
             is_range: false,
         });
     }
@@ -1240,13 +1412,14 @@ pub(crate) async fn resolve_with_cache(cwd: &AbsolutePathBuf) -> Result<ResolveC
     }
 
     // Cache miss - resolve version
-    let resolution = config::resolve_version(cwd).await.map_err(|e| format!("{e}"))?;
+    let resolution = config::resolve_version_from_files(cwd).await.map_err(|e| format!("{e}"))?;
 
     // Create cache entry
     let mtime = resolution.source_path.as_ref().and_then(|p| cache::get_file_mtime(p)).unwrap_or(0);
 
     let entry = ResolveCacheEntry {
         version: resolution.version.clone(),
+        project_version_spec: resolution.project_version_spec,
         source: resolution.source.clone(),
         project_root: resolution
             .project_root
@@ -1284,14 +1457,14 @@ async fn cached_project_source_still_current(
     };
 
     let current_source_path = current.source_path.as_path().display().to_string();
-    Ok(entry.source == current.source
-        && entry.source_path.as_deref() == Some(current_source_path.as_str()))
-}
-
-/// Directory of the managed Node.js installation for `version`
-/// (`<DATA>/js_runtime/node/<version>`).
-fn node_install_dir(version: &str) -> AbsolutePathBuf {
-    vp_shared::EnvConfig::get().dirs.data.join("js_runtime").join("node").join(version)
+    let same_source = entry.source == current.source.as_str()
+        && entry.source_path.as_deref() == Some(current_source_path.as_str())
+        && entry.project_version_spec.as_deref() == Some(current.version.as_str());
+    if same_source && entry.is_range && !NodeProvider::is_version_alias(&current.version) {
+        let installed = NodeProvider::new().find_cached_version_offline(&current.version).await;
+        return Ok(installed.as_deref() == Some(entry.version.as_str()));
+    }
+    Ok(same_source)
 }
 
 /// Ensure Node.js is installed.
@@ -1300,12 +1473,9 @@ fn node_install_dir(version: &str) -> AbsolutePathBuf {
 /// support it select the system Node.js before reaching this function.
 pub(crate) async fn ensure_installed(version: &str) -> Result<AbsolutePathBuf, String> {
     vp_js_runtime::ensure_managed_node_allowed().map_err(|error| error.to_string())?;
-    let home_dir = node_install_dir(version);
-
-    #[cfg(windows)]
-    let binary_path = home_dir.join("node.exe");
-    #[cfg(not(windows))]
-    let binary_path = home_dir.join("bin").join("node");
+    let binary_path =
+        vp_js_runtime::JsRuntime::managed(vp_js_runtime::JsRuntimeType::Node, version)
+            .get_binary_path();
 
     // Check if already installed
     if binary_path.as_path().exists() {
@@ -1368,8 +1538,10 @@ pub(crate) fn resolve_external_node_executable(
         return Err(format!("Failed to query Node executable: {}", output.status));
     }
     let executable = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
-    AbsolutePathBuf::new(executable.trim().into())
-        .ok_or_else(|| format!("Invalid Node executable path: {}", executable.trim()))
+    let executable = AbsolutePathBuf::new(executable.trim().into())
+        .ok_or_else(|| format!("Invalid Node executable path: {}", executable.trim()))?;
+    // Callers look for bundled tools beside the executable.
+    Ok(vp_js_runtime::resolve_binary_only_link(vp_js_runtime::JsRuntimeType::Node, executable))
 }
 
 /// Locate `tool` among the system tools on PATH, or return `None` to select
@@ -1385,27 +1557,52 @@ pub(crate) fn find_system_tool(tool: &str) -> Option<AbsolutePathBuf> {
     find_system_tool_in(tool, &cwd)
 }
 
+/// Like [`find_system_tool`], but only for a tool outside Vite+.
+///
+/// Call it before Vite+ adds a Node.js bin directory to PATH. A managed install
+/// first on PATH can belong to another managed Node.js, and reusing it would
+/// move that runtime ahead of the selected one. Look such a tool up again after
+/// the change, as before.
+pub(crate) fn find_tool_outside_vite_plus(tool: &str) -> Option<AbsolutePathBuf> {
+    find_system_tool(tool).filter(|path| is_outside_vite_plus(path))
+}
+
+fn is_outside_vite_plus(path: &AbsolutePath) -> bool {
+    !vp_command::is_managed_install(path.as_path())
+        && !vp_command::is_global_package(path.as_path())
+}
+
+/// Like [`find_system_tool`], but searches `path` instead of the process PATH.
+///
+/// Use it to select a tool as a child PATH would, without changing the process PATH.
+pub(crate) fn find_system_tool_on_path(
+    tool: &str,
+    path: &std::ffi::OsStr,
+) -> Option<AbsolutePathBuf> {
+    let cwd = current_dir().ok()?;
+    find_system_tool_on_path_in(tool, path, &cwd)
+}
+
 /// `cwd` only resolves relative PATH entries; it is a parameter so tests can
 /// exercise them without mutating the process-wide working directory.
 fn find_system_tool_in(tool: &str, cwd: &AbsolutePath) -> Option<AbsolutePathBuf> {
-    // Under VP_ENV_FORBIDDEN=1 a core tool is the first PATH match, which must
-    // be a system tool. Nothing managed is reused, and VP_BYPASS does not
-    // search past the shims either.
-    if is_env_forbidden_tool(tool) {
-        return match first_path_match(tool, cwd) {
-            FirstPathMatch::System(path) => Some(path),
-            FirstPathMatch::VpOwned(_) | FirstPathMatch::ViteShim(_) | FirstPathMatch::NotFound => {
-                None
-            }
-        };
+    find_system_tool_on_path_in(tool, &std::env::var_os("PATH")?, cwd)
+}
+
+fn find_system_tool_on_path_in(
+    tool: &str,
+    path: &std::ffi::OsStr,
+    cwd: &AbsolutePath,
+) -> Option<AbsolutePathBuf> {
+    // Restricted tools must use the first system match. Bypass cannot skip a shim.
+    let forbidden = is_env_forbidden_tool(tool);
+    if !forbidden && std::env::var_os(env_vars::VP_BYPASS).is_some() {
+        return find_external_tool_on_path_in(tool, path, cwd);
     }
-    if std::env::var_os(env_vars::VP_BYPASS).is_some() {
-        return find_external_tool_in(tool, cwd);
-    }
-    match first_path_match(tool, cwd) {
-        // A managed install first on PATH is a parent's selection, which system-first reuses.
-        FirstPathMatch::System(path) | FirstPathMatch::VpOwned(path) => Some(path),
-        FirstPathMatch::ViteShim(_) | FirstPathMatch::NotFound => None,
+    match first_path_match_in(tool, path, cwd) {
+        FirstPathMatch::System(path) => Some(path),
+        FirstPathMatch::VpOwned(path) if !forbidden => Some(path),
+        FirstPathMatch::VpOwned(_) | FirstPathMatch::ViteShim(_) | FirstPathMatch::NotFound => None,
     }
 }
 
@@ -1509,44 +1706,33 @@ fn system_tool_behind_shim(tool: &str) -> Error {
     Error::SystemToolBehindShim { tool: tool.into(), component }
 }
 
-/// Process-dependent inputs for [`vp_command::find_external_tool`].
-struct ExternalToolInputs {
-    path: std::ffi::OsString,
-    bypass: Vec<std::path::PathBuf>,
-    self_exe: Option<std::path::PathBuf>,
-}
-
-impl ExternalToolInputs {
-    /// Read PATH, `VP_BYPASS`, and the canonical `current_exe()`.
-    /// Returns `None` when PATH is unset.
-    fn from_process_env() -> Option<Self> {
-        let path = std::env::var_os("PATH")?;
-        // Parse VP_BYPASS as a PATH-style list of additional directories to skip.
-        // This prevents infinite loops when multiple vite-plus installations exist in PATH.
-        let bypass = std::env::var_os(env_vars::VP_BYPASS)
-            .map(|v| std::env::split_paths(&v).collect())
-            .unwrap_or_default();
-        let self_exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
-        Some(Self { path, bypass, self_exe })
-    }
-
-    fn query(&self) -> vp_command::ExternalToolQuery<'_> {
-        vp_command::ExternalToolQuery {
-            path: &self.path,
-            bypass: &self.bypass,
-            self_exe: self.self_exe.as_deref(),
-        }
-    }
-}
-
 /// Explicit bypass skips Vite+ installations and the directories listed by the caller.
+#[cfg(test)]
 fn find_external_tool_in(tool: &str, cwd: &AbsolutePath) -> Option<AbsolutePathBuf> {
-    let inputs = ExternalToolInputs::from_process_env()?;
-    vp_command::find_external_tool(tool, &inputs.query(), cwd)
+    find_external_tool_on_path_in(tool, &std::env::var_os("PATH")?, cwd)
+}
+
+/// Like `find_external_tool_in`, but searches `path` instead of the process PATH.
+fn find_external_tool_on_path_in(
+    tool: &str,
+    path: &std::ffi::OsStr,
+    cwd: &AbsolutePath,
+) -> Option<AbsolutePathBuf> {
+    // Bypass requires a process PATH even when inspecting a simulated child PATH.
+    std::env::var_os("PATH")?;
+    let bypass: Vec<_> = std::env::var_os(env_vars::VP_BYPASS)
+        .map(|value| std::env::split_paths(&value).collect())
+        .unwrap_or_default();
+    let self_exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
+    let query =
+        vp_command::ExternalToolQuery { path, bypass: &bypass, self_exe: self_exe.as_deref() };
+    vp_command::find_external_tool(tool, &query, cwd)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, io::Write};
+
     use tempfile::TempDir;
     use vp_shared::EnvConfig;
 
@@ -1572,6 +1758,7 @@ mod tests {
     fn cache_entry(source: &str, source_path: Option<&AbsolutePathBuf>) -> ResolveCacheEntry {
         ResolveCacheEntry {
             version: "24.18.0".to_string(),
+            project_version_spec: None,
             source: source.to_string(),
             project_root: None,
             resolved_at: cache::now_timestamp(),
@@ -1612,7 +1799,7 @@ mod tests {
         vp_shared::EnvConfig::with_vars_async(
             [
                 (env_vars::VP_HOME, vp_home.as_path().as_os_str()),
-                ("NPM_CONFIG_REGISTRY", std::ffi::OsStr::new(&registry)),
+                (env_vars::VP_PM_REGISTRY, std::ffi::OsStr::new(&registry)),
             ],
             |_| async {
                 let result = resolve_package_manager_tool(&cwd, "yarn").await;
@@ -1674,6 +1861,54 @@ mod tests {
                 assert_eq!(resolved.source, "devEngines.runtime");
             },
         )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_resolve_cache_after_same_mtime_exact_spec_change() {
+        EnvConfig::scoped_async(|_| {
+            assert_cache_refreshes_after_version_file_rewrite(
+                "22.23.0", "24.23.0", "22.23.0", "24.23.0",
+            )
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_resolve_cache_after_same_mtime_range_spec_change() {
+        let vp_home = TempDir::new().unwrap();
+        config::with_mock_node_index([(env_vars::VP_HOME, vp_home.path().as_os_str())], || {
+            assert_cache_refreshes_after_version_file_rewrite(
+                "^22.0.0", "^24.0.0", "22.21.0", "24.11.0",
+            )
+        })
+        .await;
+    }
+
+    async fn assert_cache_refreshes_after_version_file_rewrite(
+        initial_spec: &str,
+        updated_spec: &str,
+        initial_version: &str,
+        updated_version: &str,
+    ) {
+        // `vp env use` exports `VP_NODE_VERSION`, and a session version skips the project cache.
+        EnvConfig::with_vars_async([(env_vars::VP_NODE_VERSION, None::<&str>)], |_| async move {
+            let temp = TempDir::new().unwrap();
+            let cwd = AbsolutePathBuf::new(temp.path().to_path_buf()).unwrap();
+            let version_file = cwd.join(".node-version");
+            fs::write(&version_file, initial_spec).unwrap();
+            let mtime = fs::metadata(&version_file).unwrap().modified().unwrap();
+            assert_eq!(resolve_with_cache(&cwd).await.unwrap().version, initial_version);
+
+            let mut file = fs::File::create(&version_file).unwrap();
+            file.write_all(updated_spec.as_bytes()).unwrap();
+            file.set_times(fs::FileTimes::new().set_modified(mtime)).unwrap();
+            drop(file);
+
+            let cache = ResolveCache::load(&cache::get_cache_path().unwrap());
+            assert_eq!(cache.get(&cwd).unwrap().version, initial_version);
+            assert_eq!(resolve_with_cache(&cwd).await.unwrap().version, updated_version);
+        })
         .await;
     }
 
@@ -2129,6 +2364,76 @@ mod tests {
             link_missing_npm_bins(&bin_dir, &candidates, "22.18.0");
             assert_eq!(BinConfig::load_sync("test-cli").unwrap().unwrap().package, "npm-package");
             assert!(bin_dir.join("test-cli").as_path().exists());
+        });
+    }
+
+    #[test]
+    fn test_npm_dry_run_from_config_output() {
+        let output = "dry-run=true\ninstall=undefined\npkg=undefined\n";
+        assert_eq!(npm_dry_run_from_config_output(output), Some(true));
+        // `npm config get` prints environment values unparsed.
+        assert_eq!(npm_dry_run_from_config_output("dry-run=1\ninstall=undefined\n"), Some(true));
+        // A package spec that looks like the key does not hide the real value.
+        let output = "dry-run=false\ninstall=undefined\ndry-run=true=undefined\n";
+        assert_eq!(npm_dry_run_from_config_output(output), Some(false));
+        // `--help` and `--version` replace the key lines with other output.
+        assert_eq!(npm_dry_run_from_config_output("10.9.9\n"), None);
+        assert_eq!(npm_dry_run_from_config_output(""), None);
+    }
+
+    #[test]
+    fn test_npm_config_bool() {
+        for value in ["true", "1", "yes", "true\n", "UNDEFINED"] {
+            assert!(npm_config_bool(value), "{value:?} should be true");
+        }
+        for value in ["false", "0", "null", "undefined", "", "false\n"] {
+            assert!(!npm_config_bool(value), "{value:?} should be false");
+        }
+    }
+
+    #[test]
+    fn test_npm_reinstall_under_new_node_version_moves_link() {
+        let temp = TempDir::new().unwrap();
+        // One npm prefix per Node.js version, as with Vite+-managed runtimes.
+        let install = |version: &str| {
+            let prefix = AbsolutePathBuf::new(temp.path().join("node").join(version)).unwrap();
+            let package_dir = prefix.join("lib").join("node_modules").join("test-package");
+            std::fs::create_dir_all(&package_dir).unwrap();
+            std::fs::write(
+                package_dir.join("package.json"),
+                r#"{"name":"test-package","bin":{"test-cli":"cli.js"}}"#,
+            )
+            .unwrap();
+            #[cfg(unix)]
+            let source = prefix.join("bin").join("test-cli");
+            #[cfg(windows)]
+            let source = prefix.join("test-cli.cmd");
+            std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+            std::fs::write(&source, "").unwrap();
+            (prefix, source)
+        };
+        let (_, old_source) = install("22.18.0");
+        let (new_prefix, new_source) = install("24.11.0");
+
+        vp_shared::EnvConfig::with_vars([(env_vars::VP_HOME, temp.path())], |_| {
+            let bin_dir = config::get_bin_dir().unwrap();
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            create_bin_link(&bin_dir, "test-cli", &old_source, "test-package", "22.18.0");
+            assert!(npm_bin_link_targets(&bin_dir, "test-cli", &old_source));
+
+            let packages = s(&["test-package"]);
+            check_npm_global_install_result(&packages, None, &new_prefix, &new_prefix, "24.11.0");
+            assert!(npm_bin_link_targets(&bin_dir, "test-cli", &new_source));
+            assert!(!npm_bin_link_targets(&bin_dir, "test-cli", &old_source));
+            let config = BinConfig::load_sync("test-cli").unwrap().unwrap();
+            assert_eq!(config.package, "test-package");
+            assert_eq!(config.node_version, "24.11.0");
+
+            // A repeat install under the same Node.js version keeps the link as is.
+            let metadata = std::fs::read(BinConfig::path("test-cli").unwrap()).unwrap();
+            check_npm_global_install_result(&packages, None, &new_prefix, &new_prefix, "24.11.0");
+            assert!(npm_bin_link_targets(&bin_dir, "test-cli", &new_source));
+            assert_eq!(std::fs::read(BinConfig::path("test-cli").unwrap()).unwrap(), metadata);
         });
     }
 
@@ -2668,6 +2973,12 @@ mod tests {
         fn path(&self) -> std::ffi::OsString {
             std::env::join_paths([&self.managed_bin, &self.system_bin]).unwrap()
         }
+
+        fn managed_pnpm_bin(&self) -> std::path::PathBuf {
+            self.home
+                .join("package_manager/pnpm/.cache-v1/10.0.0")
+                .join("r-0123456789abcdef0123456789abcdef/pnpm/bin")
+        }
     }
 
     fn node_install_dir_in(home: &std::path::Path, version: &str) -> std::path::PathBuf {
@@ -2880,7 +3191,7 @@ mod tests {
         let system_node = create_fake_executable(&layout.system_bin, "node");
         let system_pnpm = create_fake_executable(&layout.system_bin, "pnpm");
         let system_tsc = create_fake_executable(&layout.system_bin, "tsc");
-        let managed_pnpm_bin = layout.home.join("package_manager/pnpm/10.0.0/bin");
+        let managed_pnpm_bin = layout.managed_pnpm_bin();
         std::fs::create_dir_all(&managed_pnpm_bin).unwrap();
         create_fake_executable(&managed_pnpm_bin, "pnpm");
         let shim_dir = layout.home.join("bin");
@@ -3000,13 +3311,7 @@ mod tests {
     #[test]
     fn test_reuses_inherited_managed_tools_unless_env_forbidden() {
         let layout = ForbiddenLayout::new();
-        let pnpm_bin = layout
-            .home
-            .join("package_manager")
-            .join("pnpm")
-            .join("10.0.0")
-            .join("pnpm")
-            .join("bin");
+        let pnpm_bin = layout.managed_pnpm_bin();
         std::fs::create_dir_all(&pnpm_bin).unwrap();
         let pnpm = create_fake_executable(&pnpm_bin, "pnpm");
         let npm = layout.managed_bin.join(exe("npm"));
@@ -3051,7 +3356,7 @@ mod tests {
             let vars = forbidden_vars(&layout, &path, forbidden, &[]);
             let (cwd, node_dir) = (layout.cwd.clone(), node_dir.clone());
             EnvConfig::with_vars_async(vars, move |_| async move {
-                prepare_js_child_path(&cwd, &node_dir, ToolPathEnv::from_env())
+                prepare_js_child_path(&cwd, &node_dir, None, ToolPathEnv::from_env())
                     .await
                     .unwrap()
                     .into_envs()
@@ -3076,6 +3381,62 @@ mod tests {
                 "{forbidden:?}"
             );
             assert_eq!(child_tools, "node,npm", "{forbidden:?}");
+        }
+    }
+
+    /// Only the selected `node` goes before a system-first npm, also when the
+    /// project pins npm. The bin directory of the selected Node.js goes last.
+    /// A system Node.js changes nothing on the child PATH.
+    #[tokio::test]
+    async fn test_prepare_js_child_path_keeps_a_system_first_npm() {
+        let layout = ForbiddenLayout::new();
+        create_fake_executable(&layout.system_bin, "node");
+        // npm is a `.cmd` script on Windows.
+        if cfg!(windows) {
+            std::fs::remove_file(layout.managed_bin.join(exe("npm"))).unwrap();
+            std::fs::write(layout.managed_bin.join("npm.cmd"), "").unwrap();
+            std::fs::write(layout.system_bin.join("npm.cmd"), "").unwrap();
+        } else {
+            create_fake_executable(&layout.system_bin, "npm");
+        }
+        let shims = layout.home.join("bin");
+        make_shim(&layout, &shims, "node");
+        std::fs::write(
+            layout.home.join("config.json"),
+            r#"{"packageManagerShimModes":{"npm":"system_first"}}"#,
+        )
+        .unwrap();
+        let path = std::env::join_paths([&shims, &layout.system_bin]).unwrap();
+        let prepare = |managed: bool| {
+            let vars = forbidden_vars(&layout, &path, None, &[]);
+            let cwd = layout.cwd.clone();
+            let node_dir = if managed { &layout.managed_bin } else { &layout.system_bin };
+            let node_dir = AbsolutePathBuf::new(node_dir.clone()).unwrap();
+            EnvConfig::with_vars_async(vars, move |_| async move {
+                let version = managed.then_some("24.0.0");
+                prepare_js_child_path(&cwd, &node_dir, version, ToolPathEnv::from_env())
+                    .await
+                    .unwrap()
+                    .into_envs()
+            })
+        };
+
+        for manifest in ["{}", r#"{"packageManager":"npm@10.5.0"}"#] {
+            std::fs::write(layout.cwd.join("package.json"), manifest).unwrap();
+
+            let [(_, child_path), (_, child_tools)] = prepare(true).await;
+            let mut dirs = std::env::split_paths(&child_path);
+            let node_dir = dirs.next().unwrap();
+            assert!(node_dir.join(exe("node")).is_file(), "{manifest}");
+            let expected = [&shims, &layout.system_bin, &layout.managed_bin];
+            assert!(dirs.eq(expected.into_iter().cloned()), "{manifest}: {child_path:?}");
+            let npm = vp_command::resolve_bin("npm", Some(&child_path), &layout.cwd).unwrap();
+            assert_eq!(npm.parent().unwrap().as_path(), layout.system_bin, "{manifest}");
+            assert_eq!(child_tools, "node", "{manifest}");
+
+            let [(_, child_path), (_, child_tools)] = prepare(false).await;
+            assert_eq!(child_path, path, "{manifest}");
+            assert_eq!(child_tools, "node", "{manifest}");
         }
     }
 }

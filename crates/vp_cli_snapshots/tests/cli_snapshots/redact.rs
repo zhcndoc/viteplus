@@ -12,6 +12,15 @@ use std::{borrow::Cow, sync::LazyLock};
 static UUID_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}").unwrap()
 });
+// `vp create --transition` prints the git tree of the files before the run in
+// its undo command. The tree id changes with every file in the case.
+static GIT_RESTORE_SOURCE_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(--source=)[0-9a-f]{40}(?:[0-9a-f]{24})?\b").unwrap());
+// After a generator moves HEAD, it prints the commit to reset to. The commit
+// id changes with the commit time of the case.
+static GIT_RESET_SOFT_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(git reset --soft )[0-9a-f]{40}(?:[0-9a-f]{24})?\b").unwrap()
+});
 // One optional space covers units printed apart from the number, as in
 // Vite's dev banner (`ready in 123 ms`).
 static DURATION_RE: LazyLock<regex::Regex> =
@@ -44,6 +53,19 @@ static VITEST_TRANSFORM_CACHE_HINT_RE: LazyLock<regex::Regex> = LazyLock::new(||
     ))
     .unwrap()
 });
+// Rolldown prints this advisory when JavaScript callbacks take most of the
+// measured build time, as the declaration plugin's compiler startup can on a
+// loaded runner. Match only the first and last lines of the block, so a change
+// to its table or notes needs no new rule. A line that starts with `[` stops
+// the match, which keeps other Rolldown diagnostics.
+static ROLLDOWN_BUNDLER_TIMINGS_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"(?m)^\[PLUGIN_TIMINGS\] [^\n]*\n",
+        r"(?:(?:[^\[\n][^\n]*)?\n)*?",
+        r"Learn more at https://rolldown\.rs/reference/InputOptions\.checks#bundlertimings(?:\n\n?|\z)",
+    ))
+    .unwrap()
+});
 // Only v-prefixed versions are masked: tool and runtime banners all print
 // that form (`vite v7.3.2`, `vp v0.2.2`, `Node.js v24.18.0`) and churn on
 // every dep bump, while bare semver literals (`app-1.0.0.tgz`,
@@ -71,7 +93,7 @@ static THREAD_RE: LazyLock<regex::Regex> =
 // thread counts.
 static CLEANING_COUNT_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"Cleaning \d+ files").unwrap());
-const TS7_WARNING: &str = "warn: TypeScript 7.0 does not yet have a stable API and is experimental. Some options will be unavailable.";
+const TS7_WARNING: &str = "warn: The `tsgo` generator on TypeScript 7.0 is deprecated and will be removed in the next minor. Upgrade to TypeScript 7.1 or later.";
 // Task-cache replay merges stdout and stderr. Only the known compiler warning
 // can move within pack's startup messages; other diagnostics delimit the block.
 static PACK_STARTUP_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
@@ -131,26 +153,19 @@ static WINDOWS_MANAGED_PM_BIN_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r#"(<home>/.vite-plus/package_manager/[^"\r\n]+/bin/[A-Za-z0-9._-]+)\.cmd\b"#)
         .unwrap()
 });
-// A pinned managed install is addressed by a content key under the verified
-// namespace: `.verified-v1/<version>/<32-hex>`. The fingerprint folds in the
-// verified pin (and, for a platform-binary manager, the registry origin, whose
-// ephemeral port varies per run), so normalize the key segment to <key>. An
-// unpinned install has no verified namespace and no key segment. The version
-// before the key is already masked to <version> by the path redactions, but also
-// accept a bare semver so ordering stays robust.
-static PM_INSTALL_KEY_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+// The namespace separates the version from the tool name, so the general
+// tool-name version mask does not reach it.
+static PM_INSTALL_VERSION_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
-        r"(/package_manager/[^/]+/\.verified-v1/(?:<version>|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/)[0-9a-f]{32}(/)",
+        r"(/package_manager/[^/]+/\.(?:verified|cache)-v1/)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?([/:])",
     )
     .unwrap()
 });
-// The verified namespace places the version after `.verified-v1/`, where the
-// tool-name version mask does not reach it. Mask it to <version> so a pinned
-// install path reads like the unpinned one. In output the version is followed by
-// `/` (the key segment) or `:` (a stat result).
-static PM_VERIFIED_VERSION_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+// After masking the version, keep the key prefix visible and redact only the
+// fingerprint, which can depend on the test registry's ephemeral port.
+static PM_INSTALL_KEY_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
-        r"(/package_manager/[^/]+/\.verified-v1/)\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?([/:])",
+        r"(/package_manager/[^/]+/\.(?:verified-v1/<version>/|cache-v1/<version>/[rp]-))[0-9a-f]{32}([/:])",
     )
     .unwrap()
 });
@@ -184,6 +199,13 @@ static VP_INSTALL_VERSION_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+// `vp pack` names the declaration compiler with its package version
+// (`ℹ Emit types with tsrs@7.1.0`, `ℹ Emit types with typescript@7.1.2`). The
+// bundled tsrs and the TypeScript that migration installs bump with dependency
+// upgrades, so mask the version in this line only. The compiler name stays,
+// and a case that needs the exact compiler version prints it in its own step.
+static DTS_EMIT_VERSION_RE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(Emit types with \S+@)\d[\w.+-]*").unwrap());
 // `vp create`/`vp migrate` pin the exact resolved runtime and package-manager
 // version into a scaffolded manifest's `devEngines` block (`{ "name": "yarn",
 // "version": "4.17.0", ... }`, likewise pnpm/bun/node). Those track whatever
@@ -292,9 +314,10 @@ static SPINNER_FRAME_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
     .unwrap()
 });
 // pnpm's install progress lines (`Progress: resolved 1, ...`, `Packages: +1`)
-// appear and interleave nondeterministically under a PTY; strip them.
+// appear and interleave nondeterministically under a PTY; strip them. A failed
+// install that `vp create` reports indents the progress line.
 static PNPM_PROGRESS_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?m)^(Progress: resolved .*|Packages: \+\d+|\++)\n?").unwrap()
+    regex::Regex::new(r"(?m)^(?:[ \t]*Progress: resolved .*|Packages: \+\d+|\++)\n?").unwrap()
 });
 // Successful registry requests can emit a warning solely because of network
 // latency. Keep request errors and other warnings in the snapshot.
@@ -556,6 +579,11 @@ pub fn redact_output(
     paths: &[(&str, &'static str)],
     normalize_separators: bool,
 ) -> String {
+    // Keep installation guidance snapshots portable while matching the full platform command.
+    output = output.replace(
+        "powershell -c \"irm https://vite.plus/ps1 | iex\"",
+        "curl -fsSL https://vite.plus | bash",
+    );
     // Piped Windows commands retain CRLF, unlike the rendered PTY output.
     {
         use cow_utils::CowUtils as _;
@@ -589,15 +617,16 @@ pub fn redact_output(
     output = WINDOWS_MANAGED_NODE_BIN_RE.replace_all(&output, "${1}/bin/${2}").into_owned();
     output = WINDOWS_MANAGED_NODE_PATH_RE.replace_all(&output, "${1}/bin${2}").into_owned();
     output = WINDOWS_MANAGED_PM_BIN_RE.replace_all(&output, "${1}").into_owned();
-    // Normalize the managed install's content-key directory segment to <key>.
+    output = PM_INSTALL_VERSION_RE.replace_all(&output, "${1}<version>${2}").into_owned();
     output = PM_INSTALL_KEY_RE.replace_all(&output, "${1}<key>${2}").into_owned();
-    // The verified namespace's version segment is not reached by the tool-name
-    // version mask; normalize it to <version> here.
-    output = PM_VERIFIED_VERSION_RE.replace_all(&output, "${1}<version>${2}").into_owned();
     output = COMMAND_NOT_FOUND_RE.replace_all(&output, "${1}program not found").into_owned();
 
     // Redact UUIDs to "<uuid>"
     output = UUID_RE.replace_all(&output, "<uuid>").into_owned();
+
+    // Redact the git tree id in `git restore --source=<id>` to "<tree>".
+    output = GIT_RESTORE_SOURCE_RE.replace_all(&output, "${1}<tree>").into_owned();
+    output = GIT_RESET_SOFT_RE.replace_all(&output, "${1}<commit>").into_owned();
 
     // Redact durations like "0ns", "123ms" or "1.23s" to "<duration>".
     // Runs before version redaction so "1.23s" never half-matches as a version.
@@ -605,6 +634,7 @@ pub fn redact_output(
     output = DURATION_RE.replace_all(&output, "<duration>").into_owned();
     output = VITEST_TIMING_RE.replace_all(&output, "$1 (<timing>)").into_owned();
     output = VITEST_TRANSFORM_CACHE_HINT_RE.replace_all(&output, "").into_owned();
+    output = ROLLDOWN_BUNDLER_TIMINGS_RE.replace_all(&output, "").into_owned();
 
     // Redact semver-shaped versions (bundled tool versions, Node versions).
     output = VERSION_RE.replace_all(&output, "<version>").into_owned();
@@ -635,6 +665,10 @@ pub fn redact_output(
 
     // Redact the release version in standalone installation progress output.
     output = VP_INSTALL_VERSION_RE.replace_all(&output, "${1}<version>").into_owned();
+
+    // Redact the declaration compiler version that `vp pack` prints
+    // (see DTS_EMIT_VERSION_RE), which bumps with tsrs and TypeScript upgrades.
+    output = DTS_EMIT_VERSION_RE.replace_all(&output, "${1}<version>").into_owned();
 
     // Redact scaffolded devEngines runtime/package-manager pins by name
     // context (see DEV_ENGINES_VERSION_RE), which track upstream releases.

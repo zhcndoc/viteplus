@@ -1,21 +1,23 @@
-# 迁移 ESLint npx 包装器
+# migration_eslint_npx_wrapper
 
 ## `vp migrate --no-interactive`
 
-迁移应重写裸的 eslint 和 bunx eslint，但保留其他包装器不变
+migration should rewrite bare and bunx eslint but leave other wrappers unchanged
 
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移到 Vite+ <version>
+◇ Migrated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 已应用 4 项配置更新
-• 已将 ESLint 规则迁移到 Oxlint
+• 4 config updates applied
+• ESLint rules migrated to Oxlint
+! Warnings:
+  - Migration removed eslint, but these files still use it: package.json. Use `vp lint` in them instead, or install eslint again.
 ```
 
 ## `vpt print-file package.json`
 
-检查 eslint 已移除，裸调用和 bunx eslint 已重写，npx/pnpm exec 未更改
+check eslint removed, bare, bunx and cross-env-launched eslint rewritten, npx/pnpm exec and eslint as a cross-env argument unchanged
 
 ```
 {
@@ -27,6 +29,10 @@ VITE+ - 面向 Web 的统一工具链
     "lint:fix": "pnpm exec eslint --fix .",
     "lint:bunx": "bunx vp lint .",
     "lint:bare": "vp lint --fix .",
+    "lint:cross-env": "cross-env NODE_ENV=test vp lint .",
+    "lint:cross-env-bunx": "cross-env NODE_ENV=test bunx --bun vp lint .",
+    "lint:cross-env-npx": "cross-env NODE_ENV=test npx eslint .",
+    "lint:cross-env-arg": "cross-env NODE_ENV=test echo eslint --cache",
     "prepare": "vp config"
   },
   "devDependencies": {
@@ -38,7 +44,7 @@ VITE+ - 面向 Web 的统一工具链
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-检查 pnpm-workspace.yaml 是否包含 overrides 和 catalog
+check pnpm-workspace.yaml has overrides and catalog
 
 ```
 catalog:
@@ -50,7 +56,7 @@ overrides:
 
 ## `vpt stat-file eslint.config.mjs --assert-not file`
 
-检查 eslint 配置是否已删除
+check eslint config is removed
 
 ```
 eslint.config.mjs: missing

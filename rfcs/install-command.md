@@ -89,7 +89,7 @@ vp install --filter app              # 为指定包安装
 ### 命令选项
 
 | 选项                   | 简写  | 描述                                                 |
-| ---------------------- | ----- | ---------------------------------------------------- |
+| ---------------------- | ----- | -------------------------------------------------------- |
 | `--prod`               | `-P`  | 不安装 devDependencies                               |
 | `--dev`                | `-D`  | 仅安装 devDependencies                               |
 | `--no-optional`        |       | 不安装 optionalDependencies                          |
@@ -124,7 +124,7 @@ vp install --filter app              # 为指定包安装
 - https://bun.sh/docs/cli/install
 
 | Vite+ 标志              | pnpm                   | yarn@1                 | yarn@2+                                     | npm                         | bun                      | 描述                               |
-| ---------------------- | ---------------------- | ---------------------- | ------------------------------------------- | --------------------------- | ------------------------ | ---------------------------------- |
+| ---------------------- | ---------------------- | ---------------------- | ------------------------------------------- | --------------------------- | ------------------------ | ------------------------------------ |
 | `vp install`           | `pnpm install`         | `yarn install`         | `yarn install`                              | `npm install`               | `bun install`            | 安装所有依赖                       |
 | `--prod, -P`           | `--prod`               | `--production`         | N/A（使用 `.yarnrc.yml`）                    | `--omit=dev`                | `--production`           | 跳过 devDependencies               |
 | `--dev, -D`            | `--dev`                | N/A                    | N/A                                         | `--include=dev --omit=prod` | N/A                      | 仅安装 devDependencies             |
@@ -164,14 +164,14 @@ vp install --filter app              # 为指定包安装
 - `--save-peer`：保存到 peerDependencies（以及 devDependencies）
 - `--save-optional, -O`：保存到 optionalDependencies
 - `--save-catalog`：保存到默认 catalog（仅 pnpm）
-- `--global, -g`：全局安装
+- `--global, -g`：使用[全局包安装器](./env-command.md#installation-flow)。传入 `--force` 可重新安装已匹配的包。
 
 #### 工作区过滤模式
 
 基于 pnpm 的 filter 语法：
 
 | 模式          | 描述                 | 示例                                       |
-| ------------ | -------------------- | ------------------------------------------ |
+| ------------ | ------------------------ | ------------------------------------------ |
 | `<pkg-name>` | 精确包名             | `--filter app`                             |
 | `<pattern>*` | 通配匹配             | `--filter "app*"` 匹配 app、app-web        |
 | `@<scope>/*` | scope 匹配           | `--filter "@myorg/*"`                      |

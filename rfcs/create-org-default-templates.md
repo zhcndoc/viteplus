@@ -97,7 +97,7 @@ vp create @your-org/web
 ### 命令矩阵
 
 | 命令                          | 清单存在？ | 行为                                                                       |
-| ----------------------------- | ---------- | -------------------------------------------------------------------------- |
+| -------------------------------- | ----------------- | ------------------------------------------------------------------------------ |
 | `vp create @org`              | 是         | 获取清单 → 选择器 → 运行所选模板                                           |
 | `vp create @org`              | 否         | 按当前方式运行 `@org/create`（不变）                                       |
 | `vp create @org:name`         | 是，且有 `name` | 运行清单条目 `name`                                                   |
@@ -157,7 +157,7 @@ vp create @your-org/web
 ### 字段参考
 
 | 字段                                  | 类型              | 必需 | 说明                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------- | ----------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| -------------------------------------- | ----------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `createConfig.templates`              | `TemplateEntry[]` | 是   | 非空数组。空数组会被视为“没有清单”（回退为执行 `@org/create`）。                                                                                                                                                                                                                                                                                                                   |
 | `createConfig.templates[].name`       | `string`          | 是   | kebab-case。用于 `vp create @org:<name>` 的直接选择。在数组内必须唯一。以 `__vp_` 开头的名称保留给内部哨兵值，并会在模式校验时被拒绝。                                                                                                                                                                                                                                              |
 | `createConfig.templates[].description`| `string`          | 是   | 在选择器中显示的一行描述。                                                                                                                                                                                                                                                                                                                                                            |
@@ -193,9 +193,7 @@ vp create @your-org/web
 
 **为什么打包路径对采用率很重要**：如果没有这个能力，只有三四个模板的组织就必须发布三四个包，维护各自独立的发布节奏，并记录映射关系。有了打包路径，一个 `@org/create` 包 —— 包含清单和模板本身 —— 就是它们需要交付的全部磁盘表面。
 
-**tarball 拉取与解压**：当 `vp create` 解析一个打包路径时，它会从已经为清单拉取到的 registry JSON 中获取 tarball URL（`dist.tarball`），通过 HTTPS 直接下载它（遵守 `.npmrc` 的作用域 registry 以及 `NPM_CONFIG_REGISTRY`），并将其解压到
-`$VP_HOME/tmp/create-org/<host>/<scope>/create/<version>/` 下的按版本缓存中。前导的
-`<host>` 段（会被清洗掉 Windows 不允许的字符）确保两个通过不同 registry 解析出相同 `<scope>@<version>` 的仓库不会共享同一个缓存槽位。后续对同一 host 的调用会复用已缓存的解压结果。一个轻量级 tar 读取器实现（不依赖外部安装步骤，也不会启动 `npm pack`）让解析保持快速，并且独立于用户的包管理器。
+**获取和解压 tarball**：`vp create` 解析包内路径时，会从此前为读取清单而获取的注册表 JSON 中取出 tarball URL（`dist.tarball`），直接通过 HTTPS 下载（遵循 `.npmrc` 中的作用域注册表设置和 `NPM_CONFIG_REGISTRY`），并将其解压到 [`<CACHE>`](./directory-layout.md#category-mapping) 下的缓存中。即使同一注册表为同一版本提供不同的 tarball，缓存键也能区分各个归档文件。一个小型的 tar 读取器（无需外部安装步骤，也不启动 `npm pack`）使解析过程快速且独立于用户的包管理器。
 
 ## 解析流程（实现形状）
 
@@ -250,8 +248,7 @@ const expandedName = expandCreateShorthand(templateName);
 
 `ensureOrgPackageExtracted`（`packages/cli/src/create/org-tarball.ts`）：
 
-- 计算缓存路径  
-  `$VP_HOME/tmp/create-org/<host>/<scope>/create/<version>/`。`<host>` 段来自 `manifest.tarballUrl`（通过 `sanitizeHostForPath` 做清理，把 `localhost:4873` 这类 Windows 不合法字符如 `:` 替换掉）；两个仓库即使通过不同 registry 解析到相同的 `<scope>@<version>`，也不会在同一个缓存槽上冲突。
+- 计算 `<CACHE>/create-org/v2/<host>/<scope>/create/<version>/<archive>/`。[`resolveExtractionDir`](../packages/cli/src/create/org-tarball.ts) 会清理注册表主机名以兼容 Windows，并对完整性值求哈希来标识归档文件，如果没有完整性值，则对 tarball URL 求哈希。
 - 如果解压结果已经存在，立即返回缓存根目录。
 - 否则通过 HTTPS 流式拉取 tarball（认证重试逻辑与 manifest 获取一致），强制 50 MB 上限，验证 `dist.integrity`，并使用 `nanotar` 解压到一个 staging 目录，再原子性重命名到位。每次新的解压开始时，会清理同级的、超过 24 小时的 `.tmp-*` staging 目录。
 - 跳过 `package/` 之外的 tar 条目；保留其存储的 mode 位（因此 `gradlew` 之类的文件仍然保持可执行）。
@@ -316,7 +313,7 @@ export default defineConfig({
 `create.templates` 是本地模板的**唯一事实来源**：
 
 - 当在 monorepo 内运行时，`vp create` 选择器只会列出这些条目（按 `name` / `description`）。Vite+ 不会从 package.json keywords 推断模板包；声明模板必须是显式的。
-- 选择某个条目，或输入 `vp create <name>`，都会通过现有的 `discoverTemplate` 路径解析该条目的 `template`。workspace 包名或相对 `./path` 会运行该包的 `bin`；如果它带有 `bingo` 依赖，则会附加 `--skip-requests`（仅作为执行提示）。
+- 选择条目或输入 `vp create <name>` 时，会通过现有的 `discoverTemplate` 流程解析条目的 `template`。对于工作区包名或相对路径 `./path`，会运行该包的 `bin`；如果包依赖 `bingo`，还会追加 `--skip-requests`（仅作为执行提示）。交互式运行还会收到 `--mode setup`，`vp create <name> --transition` 则会将该条目重新应用到现有包（[RFC：重新应用生成器](./create-transition.md)）。
 - 如果某个条目的 `template` 解析到一个没有 `bin` 的本地包，则会明确报错，而不会错误地回退去使用一个无关的 `create-<name>` npm 包。
 
 `vp create vite:generator` 会自动注册该脚手架生成器：它会读取现有的 `create` 配置，向 `create.templates` 追加一个 `{ name, description, template }` 条目（按 `name` 幂等），并通过与 `injectCreateDefaultTemplate`（`packages/cli/src/migration/migrator.ts`）相同的配置合并机制把合并后的 `create` 对象写回 `vite.config.ts`，同时保留已有的 `defaultTemplate`。这些条目也可以手动添加。
@@ -435,8 +432,6 @@ Examples:
 - 输出是稳定且机器可解析的（固定列顺序、以空白分隔）。代理可以在没有 `--json` flag 的情况下解析它；如果事实证明这还不够，那么再补一个 `--json` 输出模式就是一个成本很低的后续方案。
 - 表格包含 `TEMPLATE`（已解析的 specifier），以便读者理解每个选项到底会 scaffold 什么——例如它指向 npm、GitHub，还是内置模板。
 - 该表格是**上下文过滤**的：当命令在已有 monorepo 内运行时，会省略 `monorepo: true` 的条目，这与交互式选择器的行为一致。页脚行  
-  (`omitted 1 monorepo-only entry because this workspace is already a monorepo`)  
-  会让过滤结果对人类和代理都可见。
 - 错误写入 stderr；表格本身可以输出到 stdout，这样在重定向时仍然可用。
 
 ## 组织维护者编写指南
@@ -487,7 +482,7 @@ manifest 约定被有意设计得足够轻量，方便各个组织采用。常�
 每个 `template` 字段都是传递给 Vite+ 的 `discoverTemplate` 的 specifier。常见选择如下：
 
 | 选择                              | 适用场景                                                                                                   |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `./templates/foo`（打包路径）     | 模板作为 `@org/create` 本身的子目录存在。作者端开销最低；推荐给大多数组织。                                 |
 | `@org/template-foo`（npm 包）     | 模板是独立发布和版本化的。                                                                                 |
 | `github:org/template-foo`         | 模板位于 GitHub 仓库，而不是 npm。使用 `degit`。                                                          |
@@ -520,7 +515,7 @@ manifest 约定被有意设计得足够轻量，方便各个组织采用。常�
 ## 错误处理
 
 | 情况                                                                             | 行为                                                                                                                                                                                                    |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | npm 上不存在 `@org/create`                                                      | 与当前相同的 `"template not found"` 错误。                                                                                                                                                              |
 | `@org/create` 存在，但没有 `createConfig.templates`                              | 继续执行当前行为：运行 `@org/create`。不会报错。                                                                                                                                                         |
 | `createConfig.templates` 不是数组                                               | 模式错误：`@org/create: createConfig.templates must be an array`。                                                                                                                                      |
@@ -567,7 +562,7 @@ manifest 约定被有意设计得足够轻量，方便各个组织采用。常�
 已合并到分支 `vp-create-support-org`（PR #1398）。具体落地如下：
 
 | 模块                                            | 作用                                                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `packages/cli/src/create/org-manifest.ts`       | `parseOrgScopedSpec`、`readOrgManifest`、schema 校验（包括 `__vp_` 保留前缀检查）。                                |
 | `packages/cli/src/create/org-resolve.ts`        | `resolveOrgManifestForCreate`、`getConfiguredDefaultTemplate`、picker / `--no-interactive` 表格分发。              |
 | `packages/cli/src/create/org-picker.ts`         | `pickOrgTemplate` 交互式 picker、escape-hatch 入口、基于上下文的过滤。                                             |
@@ -587,7 +582,7 @@ manifest 约定被有意设计得足够轻量，方便各个组织采用。常�
 `packages/cli/snap-tests/` 下的端到端 snap-test fixture 使用一个共享的本地 mock registry（`.shared/mock-npm-registry.mjs`），它为每个 fixture 提供各自的 `mock-manifest.json` 以及 `<fixture>/tarballs/` 目录中的任意 tarball。CI 保持快速且离线。
 
 | 夹具                                      | 验证内容                                                                                                                           |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `create-org-bundled`                     | `vp create @org:<entry>` 会解压 tarball，并为单项目 bundled 子目录生成脚手架。                                                     |
 | `create-org-bundled-escape-check`        | `./../outside` 路径在 schema 校验阶段就被拒绝，不会进行任何 tarball 拉取。                                                         |
 | `create-org-bundled-monorepo`            | bundled 的 `monorepo: true` 条目：脚手架 + `git init` + `create.defaultTemplate: '@org'` 注入 + `.gitignore` 中包含 `node_modules`。 |
@@ -703,11 +698,11 @@ vp create vite:library
 - **不提供 `--list` 标志**：manifest 查看通过 `vp create @org --no-interactive` 完成，它会把完整的 manifest 表（名称、描述、解析后的模板说明符）作为错误输出的一部分打印出来。这样脚本、CI 日志和 AI agent 就有足够上下文来选择模板，而不需要专门的 `--list` 标志。
 - **网络失败 = 硬错误**：当用户明确输入了 `@org` 时，绝不会静默跳过 picker。网络不稳定的用户会得到清晰、可操作的错误，而不是莫名其妙地回退到单模板。
 - **始终可以从 org picker 到达内置模板**：当设置了 `create.defaultTemplate` 时，org picker 会在末尾追加一个 “Vite+ 内置模板” 条目，并路由到现有的 `getInitialTemplateOptions` 流程。没有新的 CLI 标志；像 `vp create vite:application` 这样的显式说明符仍然是脚本化的逃生口。（解决了 #1398 中的评审反馈。）
-- **bundled 子目录模板**：manifest 条目可以使用相对路径（`./templates/demo`），它们相对于外层 `@org/create` 包根目录解析。Vite+ 会按 `<host>/<scope>/<version>` 将 tarball 拉取并解压一次到 `$VP_HOME/tmp/create-org/<host>/<scope>/create/<version>/`，然后通过目录复制进行脚手架生成。这样一个 org 就能在单个包里发布 N 个模板，而不是发布 N 个独立的 `@org/template-*` 包——这也是 `create-*` 生态（`create-vite`、`create-next-app`、企业套件）中的主流模式。任何逃逸出包根目录的路径都会在 schema 校验阶段被拒绝。
+- **包内子目录模板**：清单条目可以使用相对于所在 `@org/create` 包根目录解析的相对路径（`./templates/demo`）。Vite+ 对每个归档文件只执行一次获取和解压操作，将其放到 `<CACHE>/create-org/v2/` 下，再通过复制目录来搭建项目。这样，组织就可以在单个包中提供 N 个模板，无需发布 N 个独立的 `@org/template-*` 包。这是 `create-*` 生态系统中的主流模式（`create-vite`、`create-next-app`、企业工具包）。在校验模式时会拒绝超出包根目录的路径。
 - **仅使用本地测试夹具**：snap-tests 和单元测试都使用本地 mock registry / stubbed `fetch`。不发布专门的 fixture 包——registry 表面的回归频率较低，并且会在下游捕获。
 - **配置字段名用单数 `defaultTemplate`**：因为当前 RFC 只支持单个值，这个命名更自然。如果以后增加对多个默认 org 的支持，会放到单独的 `defaultTemplates: string[]` 字段下，而不是复用单数形式。
 - **第一版不提供 `--json` 输出模式**：`--no-interactive` 的固定列文本表已经可以被机器解析。如果下游工具反馈不便，再重新评估。
-  
+
 ### 实现过程中新增的决定
 
 - **使用 `@scope:name`（冒号）作为 manifest 条目分隔符**：而不是 `@scope/name`（后者会与真实的 npm 包说明符以及已有的 `@scope/create-name` 简写冲突）。这也与内置模板现有的 `vite:monorepo` / `vite:library` 语法一致。

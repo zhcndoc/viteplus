@@ -2,27 +2,55 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { styleText } from 'node:util';
 
-import * as prompts from '@voidzero-dev/vite-plus-prompts';
+import { log as promptLog } from '@voidzero-dev/vite-plus-prompts';
+import type { ExternalPluginEntry, OxlintConfig } from 'oxlint';
 
-import { rewritePrettier } from '../../../binding/index.js';
-import { type WorkspacePackage } from '../../types/index.ts';
+import {
+  hasConfigKey,
+  readLiteralConfig,
+  removeConfigKey,
+  rewritePrettier,
+} from '../../../binding/index.js';
+import type { WorkspacePackage } from '../../types/index.ts';
+import { cancelAndExit, confirm as promptConfirm } from '../../utils/cli-prompts.ts';
 import { getVpCommand, runCommandSilently } from '../../utils/command.ts';
-import { editJsonFile, readJsonFile } from '../../utils/json.ts';
+import { isPlainObject } from '../../utils/json-value.ts';
+import { editJsonFile, readJsonFile, writeJsonFile } from '../../utils/json.ts';
 import { displayRelative } from '../../utils/path.ts';
-import { cancelAndExit } from '../../utils/prompts.ts';
 import { getSilentSpinner, getSpinner } from '../../utils/spinner.ts';
-import { PRETTIER_CONFIG_FILES, PRETTIER_PACKAGE_JSON_CONFIG, detectConfigs } from '../detector.ts';
-import { rewriteToolLintStagedConfigFiles } from '../migrator.ts';
-import { type MigrationReport } from '../report.ts';
-import { warnMigration } from './shared.ts';
+import { findViteConfig } from '../../utils/vite-config-lookup.ts';
+import { detectWorkspace } from '../../utils/workspace.ts';
+import {
+  PRETTIER_CONFIG_FILES,
+  PRETTIER_PACKAGE_JSON_CONFIG,
+  detectConfigs,
+  detectOxlintConfig,
+} from '../detector.ts';
+import {
+  appendRouteTreeIgnores,
+  collectInstalledPackageCounts,
+  collectWorkspaceDirs,
+  getWorkspaceProjectPaths,
+  keepImportedDevDependencies,
+  readInjectedDefaults,
+  removeEslintPeers,
+  rewriteToolLintStagedConfigFiles,
+  sourceTreeMatches,
+} from '../migrator.ts';
+import type { MigrationReport } from '../report.ts';
+import type { DependencyBag } from './shared.ts';
+import {
+  PRETTIER_ESLINT_PLUGIN,
+  removeMigratedConfigFile,
+  removeReplacedDevDependency,
+  rewritePackageScriptFields,
+  warnMigration,
+} from './shared.ts';
 
-export function detectPrettierProject(
-  projectPath: string,
-  packages?: WorkspacePackage[],
-): {
-  hasDependency: boolean;
-  configFile?: string;
-} {
+const PRETTIER_RULE_DISABLE_RE =
+  /\b(?:eslint|oxlint)-disable(?:(?!--|\*\/)[^\n])*?[\s,]prettier\/prettier\b/;
+
+export function detectPrettierProject(projectPath: string, packages?: Array<WorkspacePackage>) {
   const packageJsonPath = path.join(projectPath, 'package.json');
   if (!fs.existsSync(packageJsonPath)) {
     return { hasDependency: false };
@@ -57,6 +85,58 @@ export function detectPrettierProject(
 }
 
 /**
+ * Oxfmt lists conversion notes under "Please review:" on stderr after a successful migration.
+ * The `printWidth` note reports a default that Oxfmt kept, so it can be omitted.
+ */
+function extractReviewNotes(output: Buffer): string | undefined {
+  const lines = output.toString().replaceAll('\r\n', '\n').split('\n');
+  const start = lines.findIndex((line) => line.trim() === 'Please review:');
+  if (start === -1) {
+    return undefined;
+  }
+  const listIndent = lines[start + 1]?.search(/\S/) ?? 0;
+  const notes: Array<string> = [];
+  let isStaticEvaluationNote = false;
+  let hasUnmigratedSettings = false;
+  for (const line of lines.slice(start + 1)) {
+    // The list ends at the first line not indented under it. A JS Prettier
+    // config that Oxfmt evaluated can print its own output after the list.
+    const indent = line.search(/\S/);
+    if (indent <= 0) {
+      break;
+    }
+    const note = line.trimEnd();
+    const noteText = note.slice(indent);
+    if (indent <= listIndent) {
+      isStaticEvaluationNote = /^- `[^`]+` was evaluated and migrated as static values,/.test(
+        noteText,
+      );
+      if (
+        /^- "printWidth" is not set in Prettier config, defaulting to \d+ \(Oxfmt default: \d+\)$/.test(
+          noteText,
+        )
+      ) {
+        continue;
+      }
+    }
+    hasUnmigratedSettings ||= !isStaticEvaluationNote;
+
+    const summaryLine =
+      isStaticEvaluationNote && noteText === 'port it to `oxfmt.config.ts` manually if needed'
+        ? note.replace('`oxfmt.config.ts`', 'the `fmt` block in `vite.config.*`')
+        : note;
+    notes.push(`  ${summaryLine}`);
+  }
+  if (notes.length === 0) {
+    return undefined;
+  }
+  const heading = hasUnmigratedSettings
+    ? 'Oxfmt did not migrate some Prettier settings:'
+    : 'Review the migrated Prettier configuration:';
+  return [heading, ...notes].join('\n');
+}
+
+/**
  * Run `vp fmt --migrate=prettier` step with graceful error handling.
  * Unsupported config formats are skipped; other errors still fail migration.
  */
@@ -65,7 +145,7 @@ async function runPrettierMigrateStep(
   spinner: ReturnType<typeof getSpinner>,
   failMessage: string,
   manualHint: string,
-): Promise<'migrated' | 'skipped' | 'failed'> {
+): Promise<{ status: 'migrated' | 'skipped' | 'failed'; reviewNotes?: string }> {
   try {
     const result = await runCommandSilently({
       ...getVpCommand(['fmt', '--migrate=prettier']),
@@ -79,24 +159,33 @@ async function runPrettierMigrateStep(
         stderr.includes('Failed to load Prettier config at:') &&
         (stderr.includes('YAML, JSON5 and TOML formats are not supported.') ||
           stderr.includes('Only JSON format is supported for `.prettierrc`.'));
-      spinner.stop(unsupportedConfig ? 'Prettier migration skipped' : failMessage);
+      const existingOxfmtConfig = stderr.includes('Oxfmt config file already exists.');
+      spinner.stop(
+        unsupportedConfig || existingOxfmtConfig ? 'Prettier migration skipped' : failMessage,
+      );
       if (stderr) {
-        prompts.log.warn(`⚠ ${stderr}`);
+        promptLog.warn(`⚠ ${stderr}`);
       }
       if (unsupportedConfig) {
-        prompts.log.info(
+        promptLog.info(
           'Keeping Prettier. Convert its config to JSON or JS and run `vp migrate --full` to migrate it later.',
         );
-        return 'skipped';
+        return { status: 'skipped' };
       }
-      prompts.log.info(manualHint);
-      return 'failed';
+      if (existingOxfmtConfig) {
+        promptLog.info(
+          'Keeping Prettier. Move its options into the existing Oxfmt config manually, then remove Prettier.',
+        );
+        return { status: 'skipped' };
+      }
+      promptLog.info(manualHint);
+      return { status: 'failed' };
     }
-    return 'migrated';
+    return { status: 'migrated', reviewNotes: extractReviewNotes(result.stderr) };
   } catch {
     spinner.stop(failMessage);
-    prompts.log.info(manualHint);
-    return 'failed';
+    promptLog.info(manualHint);
+    return { status: 'failed' };
   }
 }
 
@@ -104,13 +193,35 @@ export async function migratePrettierToOxfmt(
   projectPath: string,
   interactive: boolean,
   prettierConfigFile?: string,
-  packages?: WorkspacePackage[],
-  options?: { silent?: boolean; report?: MigrationReport },
+  packages?: Array<WorkspacePackage>,
+  options?: { silent?: boolean; report?: MigrationReport; eslintMigrated?: boolean },
 ): Promise<'migrated' | 'skipped' | 'failed'> {
   const spinner = options?.silent ? getSilentSpinner() : getSpinner(interactive);
 
   // Step 1: Generate .oxfmtrc.json from Prettier config
   if (prettierConfigFile) {
+    // `vp fmt --migrate` skips conversion if `fmt` exists. Remove recognized defaults first.
+    const { viteConfig } = detectConfigs(projectPath);
+    const viteConfigPath = viteConfig && path.join(projectPath, viteConfig);
+    let originalViteConfig: string | undefined;
+    let ignorePatterns: Array<string> | undefined;
+    if (viteConfigPath && hasConfigKey(viteConfigPath, 'fmt')) {
+      ignorePatterns = readInjectedDefaults(viteConfigPath, 'fmt')?.ignorePatterns;
+      const withoutDefaults = ignorePatterns && removeConfigKey(viteConfigPath, 'fmt');
+      if (!withoutDefaults?.updated) {
+        const hasPlugin = collectInstalledPackageCounts(projectPath, packages).has(
+          PRETTIER_ESLINT_PLUGIN,
+        );
+        warnMigration(
+          `Kept Prettier because ${viteConfig} already has a fmt config. Move the Prettier options into it manually, then remove Prettier${hasPlugin ? `, the prettier/prettier lint rule, and ${PRETTIER_ESLINT_PLUGIN}, also from jsPlugins` : ''}.`,
+          options?.report,
+        );
+        return 'skipped';
+      }
+      originalViteConfig = fs.readFileSync(viteConfigPath, 'utf8');
+      fs.writeFileSync(viteConfigPath, withoutDefaults.content);
+    }
+
     let tempPrettierConfig: string | undefined;
 
     // If config is in package.json, extract it to a temporary .prettierrc.json
@@ -135,15 +246,36 @@ export async function migratePrettierToOxfmt(
         'Prettier migration failed',
         'You can run `vp fmt --migrate=prettier` manually later',
       );
-      if (result !== 'migrated') {
-        return result;
+      if (result.status !== 'migrated') {
+        if (viteConfigPath && originalViteConfig !== undefined) {
+          fs.writeFileSync(viteConfigPath, originalViteConfig);
+        }
+        return result.status;
+      }
+      if (viteConfigPath && ignorePatterns?.length) {
+        appendRouteTreeIgnores(viteConfigPath, 'fmt', ignorePatterns);
+      }
+      // The commit hook of an earlier migration that kept Prettier.
+      if (
+        viteConfigPath &&
+        fs.readFileSync(viteConfigPath, 'utf8').includes('vp check --fix --no-fmt')
+      ) {
+        warnMigration(
+          `${viteConfig} still runs vp check --fix --no-fmt. Remove --no-fmt to format staged files with Oxfmt.`,
+          options?.report,
+        );
       }
       spinner.stop('Prettier config migrated to .oxfmtrc.json');
+      if (result.reviewNotes) {
+        warnMigration(result.reviewNotes, options?.report);
+      }
     } finally {
       if (tempPrettierConfig) {
         try {
           fs.unlinkSync(tempPrettierConfig);
-        } catch {}
+        } catch {
+          // A failed conversion may already have removed its temporary config.
+        }
       }
     }
   }
@@ -152,17 +284,42 @@ export async function migratePrettierToOxfmt(
     options.report.prettierMigrated = true;
   }
 
-  // Step 2: Delete all prettier config files at root
-  deletePrettierConfigFiles(projectPath, options?.report, options?.silent);
+  // Step 2: Delete all prettier config files at root, unless ESLint still uses them
+  const eslintMigrated = options?.eslintMigrated ?? options?.report?.eslintMigrated;
+  const eslintUsesPrettier = !eslintMigrated && isPrettierUsedByEslint(projectPath, packages);
+  let pluginReplaced = false;
+  if (eslintUsesPrettier) {
+    warnMigration(
+      `Kept prettier and its config because ESLint still uses them through ${PRETTIER_ESLINT_PLUGIN}. Oxfmt formats the code now, so turn off the prettier/prettier rule in the ESLint config, then remove them.`,
+      options?.report,
+    );
+  } else {
+    deletePrettierConfigFiles(projectPath, options?.report, options?.silent);
+    pluginReplaced =
+      !!eslintMigrated && removePrettierLintRule(projectPath, packages, options?.report);
+  }
 
-  // Step 3: Remove prettier dependency and rewrite prettier scripts (root)
-  rewritePrettierPackageJson(path.join(projectPath, 'package.json'));
+  // Step 3: Remove prettier dependencies that no file imports and rewrite prettier scripts
+  const isReplaced = (dep: string) =>
+    !eslintUsesPrettier &&
+    (dep === 'prettier' ||
+      dep.startsWith('prettier-plugin-') ||
+      (pluginReplaced && dep === PRETTIER_ESLINT_PLUGIN));
+  const workspace = { rootDir: projectPath, packages };
+  const imported = keepImportedDevDependencies(workspace, 'Prettier', isReplaced, options?.report);
+  for (const dir of getWorkspaceProjectPaths(workspace)) {
+    rewritePrettierPackageJson(path.join(dir, 'package.json'), isReplaced, imported.get(dir));
+  }
 
-  // Step 3b: Rewrite prettier scripts in workspace packages
-  if (packages) {
-    for (const pkg of packages) {
-      rewritePrettierPackageJson(path.join(projectPath, pkg.path, 'package.json'));
+  if (!collectInstalledPackageCounts(projectPath, packages).has(PRETTIER_ESLINT_PLUGIN)) {
+    if (options?.report) {
+      removeEslintPeers(PRETTIER_ESLINT_PLUGIN, options.report);
     }
+  } else if (!eslintUsesPrettier) {
+    warnMigration(
+      `${PRETTIER_ESLINT_PLUGIN} is still installed. If a lint config turns on its prettier/prettier rule, turn it off, because the rule no longer finds the project's Prettier config.`,
+      options?.report,
+    );
   }
 
   // Step 4: Rewrite prettier references in lint-staged config files
@@ -185,36 +342,8 @@ function deletePrettierConfigFiles(
   report?: MigrationReport,
   silent = false,
 ): void {
-  // Delete detected prettier config file (like deleteEslintConfigFiles uses detectConfigs)
-  const configs = detectConfigs(basePath);
-  if (configs.prettierConfig && configs.prettierConfig !== PRETTIER_PACKAGE_JSON_CONFIG) {
-    const configPath = path.join(basePath, configs.prettierConfig);
-    if (fs.existsSync(configPath)) {
-      fs.unlinkSync(configPath);
-      if (report) {
-        report.removedConfigCount++;
-      }
-      if (!silent) {
-        prompts.log.success(`✔ Removed ${displayRelative(configPath)}`);
-      }
-    }
-  }
-  // Also clean up any stale prettier config files that detectConfigs didn't pick
-  // (prettier only uses one config, but users may have leftover files)
   for (const file of PRETTIER_CONFIG_FILES) {
-    if (file === configs.prettierConfig) {
-      continue; // already handled above
-    }
-    const configPath = path.join(basePath, file);
-    if (fs.existsSync(configPath)) {
-      fs.unlinkSync(configPath);
-      if (report) {
-        report.removedConfigCount++;
-      }
-      if (!silent) {
-        prompts.log.success(`✔ Removed ${displayRelative(configPath)}`);
-      }
-    }
+    removeMigratedConfigFile(path.join(basePath, file), report, silent);
   }
   // Remove "prettier" key from package.json if present
   editJsonFile<{ prettier?: unknown }>(path.join(basePath, 'package.json'), (pkg) => {
@@ -226,49 +355,152 @@ function deletePrettierConfigFiles(
   });
 }
 
-function rewritePrettierPackageJson(packageJsonPath: string): void {
+function isPrettierUsedByEslint(projectPath: string, packages?: Array<WorkspacePackage>): boolean {
+  const installed = collectInstalledPackageCounts(projectPath, packages);
+  if (!installed.has(PRETTIER_ESLINT_PLUGIN)) {
+    return false;
+  }
+  // npm also installs ESLint as a peer dependency of its plugins.
+  return (
+    installed.has('eslint') ||
+    getWorkspaceProjectPaths({ rootDir: projectPath, packages }).some((dir) => {
+      const { eslintConfig, eslintLegacyConfig } = detectConfigs(dir);
+      return !!eslintConfig || !!eslintLegacyConfig;
+    })
+  );
+}
+
+function isPrettierPlugin(entry: ExternalPluginEntry): boolean {
+  return (typeof entry === 'string' ? entry : entry.specifier) === PRETTIER_ESLINT_PLUGIN;
+}
+
+/**
+ * `@oxlint/migrate` keeps `eslint-plugin-prettier` as an Oxlint JS plugin.
+ * Without the Prettier config, its rule reports all code that differs from Prettier's defaults, and `vp lint --fix` undoes `vp fmt`.
+ *
+ * Returns whether the plugin package can be removed too.
+ */
+function removePrettierLintRule(
+  projectPath: string,
+  packages?: Array<WorkspacePackage>,
+  report?: MigrationReport,
+): boolean {
+  const oxlintConfigPath = path.join(projectPath, '.oxlintrc.json');
+  const config: OxlintConfig = readJsonFile(oxlintConfigPath, true);
+  const layers = [config, ...(config.overrides ?? [])];
+  const hasPlugin = () => layers.some((layer) => layer.jsPlugins?.some(isPrettierPlugin));
+  // An extended config can turn the rule on again or need the plugin.
+  if (config.extends?.length || !hasPlugin()) {
+    return false;
+  }
+  let removedRule = false;
+  for (const layer of layers) {
+    const rule = layer.rules?.['prettier/prettier'];
+    delete layer.rules?.['prettier/prettier'];
+    removedRule ||= rule !== undefined;
+    if (!Array.isArray(rule) || rule[0] === 'off' || rule[0] === 0) {
+      continue;
+    }
+    const scope =
+      'files' in layer
+        ? ` for files ${JSON.stringify(layer.files)}${layer.excludeFiles ? `, excludeFiles ${JSON.stringify(layer.excludeFiles)}` : ''}`
+        : '';
+    const ruleOptions: unknown = rule[1];
+    if (isPlainObject(ruleOptions) && Object.keys(ruleOptions).length > 0) {
+      warnMigration(
+        scope
+          ? `Move prettier/prettier options${scope} to fmt.overrides: ${JSON.stringify(ruleOptions)}`
+          : `Oxfmt did not migrate the options of the prettier/prettier lint rule. Move the ones you need to the fmt config: ${JSON.stringify(ruleOptions)}`,
+        report,
+      );
+    }
+    const pluginOptions: unknown = rule[2];
+    if (isPlainObject(pluginOptions) && Object.keys(pluginOptions).length > 0) {
+      warnMigration(
+        `Check whether you still need these prettier/prettier plugin options${scope}, which fmt does not have: ${JSON.stringify(pluginOptions)}`,
+        report,
+      );
+    }
+  }
+  const hasOtherConfig = hasOtherLintConfig(projectPath, packages);
+  if (!hasOtherConfig) {
+    for (const layer of layers) {
+      // Rules of a plugin with another name still need its entry.
+      const jsPlugins = layer.jsPlugins?.filter(
+        (plugin) =>
+          !isPrettierPlugin(plugin) || (typeof plugin !== 'string' && plugin.name !== 'prettier'),
+      );
+      layer.jsPlugins = jsPlugins?.length ? jsPlugins : undefined;
+    }
+  }
+  writeJsonFile(oxlintConfigPath, config);
+  if (removedRule) {
+    let example = '';
+    const found = sourceTreeMatches(
+      projectPath,
+      (source, file) => {
+        if (!PRETTIER_RULE_DISABLE_RE.test(source)) {
+          return false;
+        }
+        example = displayRelative(file, projectPath);
+        return true;
+      },
+      { crossPackageBoundaries: true, skipGitignoredDirs: true },
+    );
+    if (found) {
+      warnMigration(
+        `Migration removed the prettier/prettier lint rule, but source comments still disable it, for example in ${example}. Remove the rule from those comments, unless another lint config uses it.`,
+        report,
+      );
+    }
+  }
+  return !hasOtherConfig && !hasPlugin();
+}
+
+/** Whether a config other than the root `.oxlintrc.json` can use its plugins. */
+function hasOtherLintConfig(projectPath: string, packages?: Array<WorkspacePackage>): boolean {
+  const rootDir = path.resolve(projectPath);
+  const seen = new Set([path.dirname(rootDir)]);
+  return collectWorkspaceDirs(rootDir, { packages }).some((start) => {
+    for (let dir = path.resolve(start); !seen.has(dir); dir = path.dirname(dir)) {
+      seen.add(dir);
+      if (dir !== rootDir && detectOxlintConfig(dir)) {
+        return true;
+      }
+      const file = findViteConfig(dir);
+      if (file) {
+        const lint = readLiteralConfig(file, ['lint']);
+        if (lint === null || (lint !== '{}' && !readInjectedDefaults(file, 'lint'))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+}
+
+function rewritePrettierPackageJson(
+  packageJsonPath: string,
+  isReplaced: (dep: string) => boolean,
+  imported?: ReadonlyMap<string, string>,
+): void {
   if (!fs.existsSync(packageJsonPath)) {
     return;
   }
-  editJsonFile<{
-    devDependencies?: Record<string, string>;
-    dependencies?: Record<string, string>;
-    scripts?: Record<string, string>;
-    'lint-staged'?: Record<string, string | string[]>;
-  }>(packageJsonPath, (pkg) => {
+  editJsonFile<
+    DependencyBag & {
+      scripts?: Record<string, string>;
+      'lint-staged'?: Record<string, string | Array<string>>;
+    }
+  >(packageJsonPath, (pkg) => {
     let changed = false;
-    // Remove prettier and prettier-plugin-* dependencies
-    if (pkg.devDependencies) {
-      for (const dep of Object.keys(pkg.devDependencies)) {
-        if (dep === 'prettier' || dep.startsWith('prettier-plugin-')) {
-          delete pkg.devDependencies[dep];
-          changed = true;
-        }
-      }
-    }
-    if (pkg.dependencies) {
-      for (const dep of Object.keys(pkg.dependencies)) {
-        if (dep === 'prettier' || dep.startsWith('prettier-plugin-')) {
-          delete pkg.dependencies[dep];
-          changed = true;
-        }
-      }
-    }
-    if (pkg.scripts) {
-      const updated = rewritePrettier(JSON.stringify(pkg.scripts));
-      if (updated) {
-        pkg.scripts = JSON.parse(updated);
+    for (const dep of Object.keys(pkg.devDependencies ?? {})) {
+      if (isReplaced(dep) && !imported?.has(dep) && removeReplacedDevDependency(pkg, dep)) {
         changed = true;
       }
     }
-    if (pkg['lint-staged']) {
-      const updated = rewritePrettier(JSON.stringify(pkg['lint-staged']));
-      if (updated) {
-        pkg['lint-staged'] = JSON.parse(updated);
-        changed = true;
-      }
-    }
-    return changed ? pkg : undefined;
+    const scriptsChanged = rewritePackageScriptFields(pkg, rewritePrettier);
+    return changed || scriptsChanged ? pkg : undefined;
   });
 }
 
@@ -276,15 +508,18 @@ function rewritePrettierLintStagedConfigFiles(projectPath: string, report?: Migr
   rewriteToolLintStagedConfigFiles(projectPath, rewritePrettier, 'prettier', report);
 }
 
-export function warnPackageLevelPrettier() {
-  prompts.log.warn(
+export function warnPackageLevelPrettier(rootDir: string, packages?: Array<WorkspacePackage>) {
+  if (!packages?.some((pkg) => detectConfigs(path.join(rootDir, pkg.path)).prettierConfig)) {
+    return;
+  }
+  promptLog.warn(
     'Prettier detected in workspace packages but no root config found. Package-level Prettier must be migrated manually.',
   );
 }
 
 export async function confirmPrettierMigration(interactive: boolean): Promise<boolean> {
   if (interactive) {
-    const confirmed = await prompts.confirm({
+    return await promptConfirm({
       message:
         'Migrate Prettier to Oxfmt?\n  ' +
         styleText(
@@ -293,19 +528,16 @@ export async function confirmPrettierMigration(interactive: boolean): Promise<bo
         ),
       initialValue: true,
     });
-    if (prompts.isCancel(confirmed)) {
-      cancelAndExit();
-    }
-    return confirmed;
   }
-  prompts.log.info('Prettier configuration detected. Auto-migrating to Oxfmt...');
+  promptLog.info('Prettier configuration detected. Auto-migrating to Oxfmt...');
   return true;
 }
 
 export async function promptPrettierMigration(
   projectPath: string,
   interactive: boolean,
-  packages?: WorkspacePackage[],
+  packages?: Array<WorkspacePackage>,
+  eslintMigrated?: boolean,
 ): Promise<boolean> {
   const prettierProject = detectPrettierProject(projectPath, packages);
   if (!prettierProject.hasDependency) {
@@ -313,7 +545,10 @@ export async function promptPrettierMigration(
   }
   if (!prettierProject.configFile) {
     // Packages have prettier but no root config → warn and skip
-    warnPackageLevelPrettier();
+    warnPackageLevelPrettier(
+      projectPath,
+      packages ?? (await detectWorkspace(projectPath)).packages,
+    );
     return false;
   }
   const confirmed = await confirmPrettierMigration(interactive);
@@ -325,6 +560,7 @@ export async function promptPrettierMigration(
     interactive,
     prettierProject.configFile,
     packages,
+    { eslintMigrated },
   );
   if (result === 'failed') {
     cancelAndExit('Prettier migration failed.', 1);

@@ -36,8 +36,8 @@
 ### 示例
 
 | 运行时        | 示例             |
-| ------------- | ---------------- |
-| Node.js       | `node@22.13.1`   |
+| ------------- | -------------- |
+| Node.js       | `node@22.13.1` |
 | Bun（未来）   | `bun@1.2.0`      |
 | Deno（未来）  | `deno@2.0.0`     |
 
@@ -71,44 +71,45 @@ crates/vp_js_runtime/
 ### 核心类型
 
 ```rust
-/// 支持的 JavaScript 运行时类型
+/// Supported JavaScript runtime types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsRuntimeType {
     Node,
-    // 未来：Bun、Deno
+    // Future: Bun, Deno
 }
 
-/// 表示一个已下载的 JavaScript 运行时
+/// Represents a downloaded JavaScript runtime
 pub struct JsRuntime {
     pub runtime_type: JsRuntimeType,
-    pub version: Str,                   // 已解析的版本（例如 "22.13.1"）
+    pub version: Str,                   // Resolved version (e.g., "22.13.1")
     pub install_dir: AbsolutePathBuf,
-    binary_relative_path: Str,          // 例如 "bin/node" 或 "node.exe"
-    bin_dir_relative_path: Str,         // 例如 "bin" 或 ""
+    binary_relative_path: Str,          // e.g., "bin/node" or "node.exe"
+    bin_dir_relative_path: Str,         // e.g., "bin" or ""
 }
 
-/// 运行时分发包的归档格式
+/// Archive format for runtime distributions
 pub enum ArchiveFormat {
-    TarGz,  // .tar.gz（Linux、macOS）
-    Zip,    // .zip（Windows）
+    TarGz,  // .tar.gz (Linux, macOS)
+    Zip,    // .zip (Windows)
 }
 
-/// 如何验证已下载归档的完整性
+/// How to verify the integrity of a downloaded archive
 pub enum HashVerification {
     ShasumsFile {
-        url: Str,                          // 明文 SHASUMS 文件
-        signature: Option<ShasumsSignature>, // 当设置时，对已清签名的 SHASUMS 进行 PGP 验证
+        url: Str,                          // plain SHASUMS file
+        signature: Option<ShasumsSignature>, // PGP-verify the clearsigned SHASUMS when set
     },
-    None,                                  // 不进行验证
+    None,                                  // No verification
 }
 
-/// SHASUMS 文件的 PGP 签名验证详情。
+/// PGP signature verification details for a SHASUMS file.
 pub struct ShasumsSignature {
-    pub url: Str,       // 已清签名的 SHASUMS256.txt.asc
-    pub required: bool, // 官方源为强制；镜像则尽力而为
+    pub url: Str,          // clearsigned SHASUMS256.txt.asc
+    pub detached_url: Str, // SHASUMS256.txt.sig, tried when the .asc download fails
+    pub required: bool,    // mandatory for the official source; best-effort for mirrors
 }
 
-/// 下载运行时所需的信息
+/// Information needed to download a runtime
 pub struct DownloadInfo {
     pub archive_url: Str,
     pub archive_filename: Str,
@@ -222,27 +223,15 @@ let runtime = download_runtime_for_project(&project_path).await?;
 // 版本按 .node-version > devEngines.runtime > engines.node 的顺序解析
 ```
 
-## 缓存目录结构
+<a id="runtime-directory-structure"></a>
 
-遵循 PackageManager 模式：
+## 运行时目录结构
 
-```
-$VP_HOME/js_runtime/{runtime}/{version}/
-```
-
-示例：
-
-- Linux x64：`~/.vite-plus/js_runtime/node/22.13.1/`
-- macOS ARM：`~/.vite-plus/js_runtime/node/22.13.1/`
-- Windows x64：`%USERPROFILE%\.vite-plus\js_runtime\node\22.13.1\`
+[`VpDirs`](./directory-layout.md#category-mapping) 解析数据目录。Vite+ 将每个运行时安装到 `<DATA>/js_runtime/{runtime}/{version}/` 下。
 
 ### 版本索引缓存
 
-Node.js 版本索引会被本地缓存，以避免重复网络请求：
-
-```
-$VP_HOME/js_runtime/node/index_cache.json
-```
+Node.js 提供程序将版本索引与已安装版本放在一起，存储于 `<DATA>/js_runtime/node/index_cache.json`，以免重复发起网络请求。请参阅[运行时根目录](../crates/vp_js_runtime/src/cache.rs)和 [Node.js 提供程序](../crates/vp_js_runtime/src/providers/node.rs)。
 
 缓存结构：
 
@@ -250,6 +239,7 @@ $VP_HOME/js_runtime/node/index_cache.json
 {
   "expires_at": 1706400000,
   "etag": null,
+  "source_fingerprint": "sha256.93357b432f3b010b9e30b7a2533eb52a59314c96240585b6cafe8d386482bc90",
   "versions": [
     {"version": "v25.5.0", "lts": false},
     {"version": "v24.4.0", "lts": "Jod"},
@@ -261,17 +251,18 @@ $VP_HOME/js_runtime/node/index_cache.json
 - 默认 TTL：1 小时（3600 秒）
 - 缓存过期时会刷新
 - 若缓存损坏，则回退为完整获取
+- `source_fingerprint` 记录提供索引的分发 URL 的 SHA-256 哈希。由于私有镜像 URL 可能携带凭据或访问令牌，因此不会存储 URL 本身。各镜像可能发布不同的版本集，因此如果缓存来自其他镜像或没有 `source_fingerprint`，就会重新获取索引。如果获取失败，仍会使用缓存列表，以便继续离线解析已安装的运行时。
 
 ### 平台检测
 
 | 操作系统 | 架构        | 平台字符串      |
-| ------- | ----------- | --------------- |
-| Linux   | x64         | `linux-x64`     |
-| Linux   | ARM64       | `linux-arm64`   |
-| macOS   | x64         | `darwin-x64`    |
-| macOS   | ARM64       | `darwin-arm64`  |
-| Windows | x64         | `win-x64`       |
-| Windows | ARM64       | `win-arm64`     |
+| ------- | ------------ | --------------- |
+| Linux   | x64          | `linux-x64`     |
+| Linux   | ARM64        | `linux-arm64`   |
+| macOS   | x64          | `darwin-x64`    |
+| macOS   | ARM64        | `darwin-arm64`  |
+| Windows | x64          | `win-x64`       |
+| Windows | ARM64        | `win-arm64`     |
 
 ## 版本来源优先级
 
@@ -292,7 +283,7 @@ $VP_HOME/js_runtime/node/index_cache.json
 **支持的格式：**
 
 | 格式               | 示例        | 支持级别                         |
-| ------------------ | ----------- | -------------------------------- |
+| ------------------- | --------- | -------------------------------- |
 | 三段式版本         | `20.5.0`    | 通用                             |
 | 带 `v` 前缀        | `v20.5.0`   | 通用                             |
 | 两段式版本         | `20.5`      | 支持（视为 `^20.5.0`）            |
@@ -381,10 +372,11 @@ warning: invalid version 'latest' in .node-version, ignoring
 版本解析经过优化，以尽量减少网络请求：
 
 | 指定版本           | 本地缓存 | 网络请求 | 结果                       |
-| ------------------ | -------- | -------- | -------------------------- |
+| ------------------ | ----------- | --------------- | --------------------------- |
 | 精确版本 (`20.18.0`)  | -        | **否**   | 直接使用精确版本           |
-| 范围 (`^20.18.0`)     | 找到匹配 | **否**   | 使用缓存版本               |
-| 范围 (`^20.18.0`)     | 未找到   | **是**   | 从网络解析                 |
+| 范围（`^20.18.0`） | 一个匹配项 | **否** | 使用已安装的版本 |
+| 范围（`^20.18.0`） | 多个匹配项 | 按需使用索引 | 优先使用匹配的已安装 LTS 版本 |
+| 范围（`^20.18.0`） | 无匹配项 | 按需使用索引 | 从发行版索引解析 |
 | 空/None           | 找到匹配 | **否**   | 使用最新缓存版本           |
 | 空/None           | 未找到   | **是**   | 获取最新 LTS 版本          |
 
@@ -394,19 +386,19 @@ warning: invalid version 'latest' in .node-version, ignoring
 
 **semver 范围**（例如 `^24.4.0`）会触发版本解析：
 
-1. 首先检查本地缓存的 Node.js 安装，查找满足该范围的版本
-2. 如果存在匹配的缓存版本，则使用最高版本（无需网络请求）
+1. 首先，检查本地安装的 Node.js 发行版中是否有满足范围的版本
+2. 如果只有一个匹配项，就使用它（无需网络请求）。如果有多个匹配项，则使用最高版本，并根据版本索引优先选择 LTS 发行版
 3. 否则，从 `https://nodejs.org/dist/index.json` 获取版本索引
 4. 将索引本地缓存，TTL 为 1 小时（支持基于 ETag 的条件请求）
 5. 使用 `js-semver` crate 进行与 npm 兼容的范围匹配
-6. 返回满足该范围的最高版本
+6. 返回满足范围的最高版本，优先选择 LTS 发行版
 
 ### 不匹配检测
 
 当来自最高优先级来源的解析版本不满足低优先级来源的约束时，会发出警告。
 
 | .node-version | engines.node | devEngines | 已解析              | 警告？                          |
-| ------------- | ------------ | ---------- | -------------------- | ------------------------------- |
+| ------------- | ------------ | ---------- | -------------------- | -------------------------------- |
 | `22.13.1`     | `>=20.0.0`   | -          | `22.13.1`            | 否（22.13.1 满足 >=20）         |
 | `22.13.1`     | `>=24.0.0`   | -          | `22.13.1`            | **是**（22.13.1 < 24）          |
 | -             | `>=20.0.0`   | `^24.4.0`  | latest matching >=20 | 否（如果解析结果 >= 24）         |
@@ -438,10 +430,10 @@ https://nodejs.org/dist/v{version}/node-v{version}-{platform}.{ext}
 ```
 
 | 平台     | 压缩包格式 | 示例                                  |
-| -------- | ---------- | ------------------------------------- |
-| Linux    | `.tar.gz`  | `node-v22.13.1-linux-x64.tar.gz`      |
-| macOS    | `.tar.gz`  | `node-v22.13.1-darwin-arm64.tar.gz`   |
-| Windows  | `.zip`     | `node-v22.13.1-win-x64.zip`           |
+| -------- | -------------- | ----------------------------------- |
+| Linux    | `.tar.gz`      | `node-v22.13.1-linux-x64.tar.gz`    |
+| macOS    | `.tar.gz`      | `node-v22.13.1-darwin-arm64.tar.gz` |
+| Windows  | `.zip`         | `node-v22.13.1-win-x64.zip`         |
 
 ### 自定义镜像支持
 
@@ -471,8 +463,7 @@ https://nodejs.org/dist/v{version}/SHASUMS256.txt.asc
 3. 下载压缩包后，根据预期哈希进行验证
 4. 如果签名无效或哈希不匹配，则返回错误
 
-对于官方 `nodejs.org` 源，签名验证是强制性的。非官方的 musl 构建和只提供 `SHASUMS256.txt`
-的自定义镜像会回退到仅哈希验证（`signature: None`，或者在 `.asc` 不存在时尽力而为）。
+对于官方 `nodejs.org` 源，必须验证签名。如果从该源下载 `.asc` 失败，则改用独立签名 `SHASUMS256.txt.sig` 验证 `SHASUMS256.txt`。非官方 musl 构建和仅发布 `SHASUMS256.txt` 的自定义镜像会回退到仅验证哈希（`signature: None`，或在缺少 `.asc` 时尽力验证）。
 
 SHASUMS256.txt 内容示例：
 

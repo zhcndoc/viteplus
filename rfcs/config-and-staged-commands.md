@@ -107,7 +107,7 @@ vp config --hooks-dir .husky        # 自定义钩子目录（默认为：.vite-
 5. 可安全地多次运行（幂等）
 6. 如果设置了 `VP_GIT_HOOKS=0`、`VITE_GIT_HOOKS=0`（已弃用的别名）或 `HUSKY=0` 环境变量，则退出码为 0 并跳过钩子（向后兼容）
 7. 如果不存在 `.git` 目录，则退出码为 0 并跳过钩子（在消费者项目中执行 `npm install` 期间安全）
-8. 发生真实错误时退出码为 1（找不到 git 命令、`git config` 失败）
+8. 如果未安装 `git` 二进制文件，打印 `skip install (git command not found)`，跳过钩子并以状态码 0 退出（在没有 git 的容器镜像中执行 `npm install` 时也是安全的）。发生实际错误（`--hooks-dir` 无效、`git config` 失败）时以状态码 1 退出
 9. 代理更新在所有模式下统一运行（生命周期脚本、交互式、非交互式）。新代理文件的创建由 `vp create`/`vp migrate` 负责
 10. 生命周期脚本模式（`prepare`/`postinstall`）：自动设置钩子，不进行提示
 11. 交互式模式：首次运行时进行提示——除非项目已在 `vite.config.ts` 中配置了 `staged`，这表示用户之前已选择启用
@@ -280,7 +280,7 @@ husky v9 的 `install()` 函数使用 `new URL('husky', import.meta.url)` 进行
 ## 与现有命令的关系
 
 | 命令             | 用途                               | 使用时机                         |
-| ---------------- | ---------------------------------- | -------------------------------- |
+| ---------------- | -------------------------------------- | ------------------------------------------- |
 | `vp check`       | 格式化 + 代码检查 + 类型检查       | 手动或 CI                         |
 | `vp check --fix` | 自动修复格式化 + 代码检查问题      | 手动或提交前                       |
 | **`vp config`**  | **重新安装钩子垫片 + 设置代理**     | **npm 生命周期（`prepare`/`postinstall`）** |
@@ -291,36 +291,38 @@ husky v9 的 `install()` 函数使用 `new URL('husky', import.meta.url)` 进行
 ```
 vp config
 │
-├─ VP_GIT_HOOKS=0 / VITE_GIT_HOOKS=0 / HUSKY=0? ──→ 跳过 hooks（退出码 0）
+├─ VP_GIT_HOOKS=0 / VITE_GIT_HOOKS=0 / HUSKY=0? ──→ Skip hooks (exit 0)
 │
-├─ 不在 git 仓库中？ ──→ 跳过 hooks（退出码 0）
+├─ git binary not installed? ──→ Skip hooks with a note (exit 0)
 │
-├─ 是否应提示用户？
-│   仅当以下所有条件都满足时才提示：
-│   • 交互式终端（非 CI、非管道）
-│   • 首次运行（hook shim 尚不存在）
-│   • 没有 --hooks-dir 标志
-│   • 不是从生命周期脚本（prepare/postinstall）运行
-│   • vite.config.ts 中没有 staged 配置
+├─ Not inside a git repo? ──→ Skip hooks (exit 0)
 │
-│   是 → 提示“设置 pre-commit hooks？”
-│          用户拒绝 → 跳过 hooks
-│   否 → 自动安装 hooks
+├─ Should prompt user?
+│   Prompt ONLY when ALL of these are true:
+│   • Interactive terminal (not CI, not piped)
+│   • First run (hook shims don't exist yet)
+│   • No --hooks-dir flag
+│   • Not running from lifecycle script (prepare/postinstall)
+│   • No staged config in vite.config.ts
 │
-├─ core.hooksPath 是否已设置为自定义路径？
-│   （不是 .vite-hooks/_，也不是 .husky）
-│   └─ 是 → 跳过 hooks，保留自定义配置
+│   YES → Prompt "Set up pre-commit hooks?"
+│          User declines → skip hooks
+│   NO  → Auto-install hooks
 │
-├─ 将 core.hooksPath 设置为 → .vite-hooks/_
-├─ 在 .vite-hooks/_/ 中创建 hook shim
-├─ 确保 vite.config.ts 中存在 staged 配置
-└─ 确保 .vite-hooks/pre-commit 包含“vp staged”
+├─ core.hooksPath already set to a custom path?
+│   (not .vite-hooks/_, not .husky)
+│   └─ YES → Skip hooks, preserve custom config
+│
+├─ Set core.hooksPath → .vite-hooks/_
+├─ Create hook shims in .vite-hooks/_/
+├─ Ensure staged config in vite.config.ts
+└─ Ensure .vite-hooks/pre-commit contains "vp staged"
 ```
 
 ### 何时会出现提示？
 
 | 调用方                                | 是否提示？ | 原因                                |
-| ------------------------------------- | --------- | ---------------------------------- |
+| ------------------------------------- | -------- | ---------------------------------- |
 | `npm install` → prepare/postinstall   | 否        | 生命周期脚本 = 自动安装             |
 | 手动运行，项目已有 `staged` 配置       | 否        | staged 配置 = 已选择启用             |
 | 手动运行，没有 `staged` 配置，首次运行 | **是**    | 没有表明项目需要 hooks 的信号        |
@@ -331,7 +333,7 @@ vp config
 ## 与其他工具的比较
 
 | 工具                      | 方案                                     |
-| ------------------------- | ---------------------------------------- |
+| ------------------------- | ------------------------------------------ |
 | husky + lint-staged       | 独立的 devDependencies，手动设置          |
 | simple-git-hooks          | husky 的轻量级替代方案                    |
 | lefthook                  | Go 二进制文件，基于配置文件               |

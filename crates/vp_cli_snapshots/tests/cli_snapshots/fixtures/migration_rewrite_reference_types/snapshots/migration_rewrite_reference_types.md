@@ -1,20 +1,20 @@
-# 迁移_重写_引用_类型
+# migration_rewrite_reference_types
 
 ## `vp migrate --no-interactive`
 
-vitest/tsdown 引用类型已重写；vite 引用已保留（问题 #2004）
+vitest/tsdown reference types are rewritten; vite references are preserved (issue #2004)
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移至 Vite+ <version>
+◇ Migrated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 已应用 2 项配置更新，已重写 1 个文件中的导入
+• 1 config update applied, 2 files had imports rewritten
 ```
 
 ## `vpt print-file src/env.d.ts`
 
-vite 引用保持为 vite（非配置）；vitest/tsdown 引用变为 vite-plus
+vite references stay on vite (non-config); vitest/tsdown references become vite-plus
 
 ```
 /// <reference types="vite" />
@@ -24,4 +24,27 @@ vite 引用保持为 vite（非配置）；vitest/tsdown 引用变为 vite-plus
 /// <reference types="vite-plus" />
 /// <reference types="vite-plus/test/browser/context" />
 /// <reference types="vite-plus/pack/client" />
+```
+
+## `vpt print-file vite.config.ts`
+
+a config that imports vite-plus needs no reference to it
+
+```
+import { defineConfig } from 'vite-plus';
+
+export default defineConfig({
+  staged: {
+    "*": "vp check --fix"
+  },
+  fmt: {},
+  lint: {"rules":{"vite-plus/prefer-vite-plus-imports":"error","vite-plus/vitest-matcher-types":"error"},"jsPlugins":[{"name":"vite-plus","specifier":"vite-plus/oxlint-plugin"}],"options":{"typeAware":true,"typeCheck":true}},
+  test: {
+    // Vitest v4 compatibility: preserve mock call history.
+    // Remove after tests no longer rely on calls from setup or earlier tests.
+    // https://viteplus.dev/guide/vitest-v5#remove-unneeded-compatibility-settings
+    // https://vitest.dev/guide/migration/#clearmocks-is-enabled-by-default
+    clearMocks: false,
+    globals: true },
+});
 ```

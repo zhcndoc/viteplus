@@ -37,6 +37,8 @@ bun create vite-plus
 
 为便于阅读，文档使用不带前缀的 `vp` 命令。如果没有全局 CLI，请使用包管理器的本地二进制执行器为交互式命令添加前缀，例如 `pnpm exec`。
 
+参见[如何在无法访问公共互联网时安装和运行本地 CLI](/guide/ci#offline-ci-with-a-private-registry)。
+
 ### 手动安装
 
 如果你要手动将项目迁移到 Vite+，请先将 `vite-plus` 安装为开发依赖：

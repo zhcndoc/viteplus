@@ -1,23 +1,35 @@
-# 使用 husky 进行无钩子迁移
+# migration_no_hooks_with_husky
 
 ## `git init`
 
 
+## `git add -A`
+
+
+## `git -c 'user.name=Vite Plus' -c user.email=vite-plus@example.com -c commit.gpgsign=false commit -m init`
+
+
+## `git config --local core.hooksPath .custom-hooks`
+
+
 ## `vp migrate --no-hooks --no-interactive`
 
---no-hooks 应保留 husky/lint-staged 并保留配置
+--no-hooks should keep husky/lint-staged and preserve config
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移至 Vite+ <version>
+● Formatting code...
+● Code formatted
+◇ Migrated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 已应用 1 项配置更新
+✓ Dependencies installed in <duration>
+• 1 config update applied
 ```
 
 ## `vpt print-file package.json`
 
-prepare 脚本、lint-staged 配置、check-staged 脚本和依赖项都应予以保留
+prepare script, lint-staged config, check-staged script, and deps should all be preserved
 
 ```
 {
@@ -40,19 +52,27 @@ prepare 脚本、lint-staged 配置、check-staged 脚本和依赖项都应予�
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-检查 pnpm-workspace.yaml 是否包含 overrides 和 catalog
+check pnpm-workspace.yaml has overrides and catalog
 
 ```
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@<version>
   vite-plus: <version>
 overrides:
-  vite@*: 'catalog:'
+  vite@*: "catalog:"
 ```
 
-## `vpt stat-file .husky --assert-not dir`
+## `git config --local core.hooksPath`
 
-不存在 `.husky` 目录
+The `prepare: husky` script must not replace the custom hooks path during migration installs.
+
+```
+.custom-hooks
+```
+
+## `vpt stat-file .husky`
+
+no .husky directory
 
 ```
 .husky: missing

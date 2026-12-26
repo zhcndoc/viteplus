@@ -6,6 +6,7 @@ use std::{
 };
 
 use console::style;
+use vp_js_runtime::NodeProvider;
 use vp_pm_cli::{package_manager_bin_path, resolve_package_manager_install_dir};
 use vp_shared::{env_vars, output};
 use vt_path::{AbsolutePathBuf, current_dir};
@@ -361,7 +362,7 @@ async fn check_shim_mode(scope: EnvScope) -> Option<(config::Config, Option<Abso
                 config.package_manager_shim_mode_for(package_manager),
             );
         } else {
-            let modes = package_manager::ALL_PACKAGE_MANAGERS.map(|package_manager| {
+            let modes = vp_pm_cli::PackageManagerType::ALL.map(|package_manager| {
                 (package_manager, config.package_manager_shim_mode_for(package_manager))
             });
             let shared_mode = modes[0].1;
@@ -386,7 +387,7 @@ fn unreadable_config() -> String {
 }
 
 async fn check_package_manager_session_override() {
-    for kind in package_manager::ALL_PACKAGE_MANAGERS {
+    for kind in vp_pm_cli::PackageManagerType::ALL {
         let environment = package_manager::environment_version(kind);
         let session = config::read_session_package_manager(kind).await;
         if let Some(value) = environment.or(session) {
@@ -403,8 +404,16 @@ async fn check_package_manager_resolution(
     let selected_type = if let Some(kind) = scope.package_manager() {
         Some(kind)
     } else {
-        match package_manager::resolve_current_spec(cwd).await {
+        match package_manager::resolve_declared_spec(cwd) {
             Ok(selected) => selected.map(|resolution| resolution.package_manager_type),
+            Err(Error::Install(vp_error::Error::UnsupportedDeclaration(declaration))) => {
+                print_check(" ", "Source", declaration.field);
+                print_warning(
+                    "Declared",
+                    &format!("{} (not managed by Vite+)", declaration.declared),
+                );
+                return true;
+            }
             Err(error) => {
                 print_check(
                     &style(output::CROSS).red().to_string(),
@@ -463,8 +472,7 @@ async fn check_package_manager_resolution(
                     .bright()
                     .to_string(),
             );
-            // Report the directory the shim selects for this pin, so the check
-            // matches the executable the shim runs rather than another cached install.
+            // Check only the install the shim selects for this workspace.
             let installed = resolve_package_manager_install_dir(
                 resolution.package_manager_type,
                 &resolution.version,
@@ -505,19 +513,10 @@ async fn check_package_manager_resolution(
 /// Returns `EnvSourcingStatus` indicating where (if anywhere) the sourcing was found.
 fn check_env_sourcing() -> EnvSourcingStatus {
     let config = vp_shared::EnvConfig::get();
-    let env_path = config.dirs.config.as_path().display().to_string();
-    let env_path = if let Ok(home_dir) = std::env::var("HOME") {
-        if let Some(suffix) = env_path.strip_prefix(&home_dir) {
-            format!("$HOME{suffix}")
-        } else {
-            env_path
-        }
-    } else {
-        env_path
-    };
+    let env_dir = config.dirs.config.as_path();
 
     // First: check IDE-relevant profiles (login/environment files visible to GUI apps)
-    if let Some(file) = check_profile_files(&env_path, IDE_SHELL_PROFILES) {
+    if let Some(file) = check_profile_files(env_dir, IDE_SHELL_PROFILES) {
         print_check(
             &style(output::CHECK).green().to_string(),
             "IDE integration",
@@ -527,7 +526,7 @@ fn check_env_sourcing() -> EnvSourcingStatus {
     }
 
     // Second: check all shell profiles (interactive terminal sessions)
-    if let Some(file) = check_profile_files(&env_path, ALL_SHELL_PROFILES) {
+    if let Some(file) = check_profile_files(env_dir, ALL_SHELL_PROFILES) {
         print_warning(
             "IDE integration",
             &format!(
@@ -608,14 +607,19 @@ async fn check_path(scope: EnvScope) -> bool {
             &style("not in PATH").red().to_string(),
         );
         print_hint(&format!("Expected: {bin_display}"));
-        vp_shared::output::print_stdout_line(format_args!(""));
-        print_path_fix(&vp_shared::EnvConfig::get().dirs.config);
-        return false;
     }
 
     let fallback = vp_shared::EnvConfig::get().dirs.fallback_bin();
-    if !paths.iter().any(|path| path == fallback.as_path()) {
+    let fallback_in_path = paths.iter().any(|path| path == fallback.as_path());
+    if !fallback_in_path {
         print_check(&style(output::CROSS).red().to_string(), "Fallback dir", "not in PATH");
+        print_hint(&format!(
+            "Expected: {}",
+            abbreviate_home(&fallback.as_path().display().to_string())
+        ));
+    }
+    if !bin_in_path || !fallback_in_path {
+        vp_shared::output::print_stdout_line(format_args!(""));
         print_path_fix(&vp_shared::EnvConfig::get().dirs.config);
         return false;
     }
@@ -716,7 +720,7 @@ fn print_path_fix(env_dir: &vt_path::AbsolutePath) {
         let _ = env_dir;
         vp_shared::output::print_stdout_line(format_args!(
             "  {}",
-            style("Add the bin directory to your PATH via:").dim()
+            style("Add the missing directories to your user PATH via:").dim()
         ));
         vp_shared::output::print_stdout_line(format_args!(
             "  System Properties -> Environment Variables -> Path"
@@ -729,30 +733,23 @@ fn print_path_fix(env_dir: &vt_path::AbsolutePath) {
     }
 }
 
-/// Search for vite-plus env sourcing line in the given profile files.
+/// Search the given profile files for a line that sources the vite-plus env file.
 ///
-/// Each entry in `profile_files` is `(filename, is_fish)`. When `is_fish` is true,
-/// searches for the `env.fish` pattern instead of `env`.
-///
-/// Returns `Some(display_path)` if any profile file contains a reference
-/// to the vite-plus env file, `None` otherwise.
-fn check_profile_files(env_dir: &str, profile_files: &[ShellProfile]) -> Option<String> {
+/// Returns `Some(display_path)` for the first profile that sources
+/// `<env_dir>/<profile.env_file>` in any spelling, `None` otherwise.
+fn check_profile_files(
+    env_dir: &std::path::Path,
+    profile_files: &[ShellProfile],
+) -> Option<String> {
     let config = vp_shared::EnvConfig::get();
     let user_home = &config.user_home;
-    let home_dir_display = user_home.as_path().display().to_string();
 
     for profile in profile_files {
         let full_path = resolve_profile_path(profile, user_home);
-        if let Ok(content) = std::fs::read_to_string(&full_path) {
-            let mut search_strings = vec![format!("{env_dir}/{}", profile.env_file)];
-            if let Some(suffix) = env_dir.strip_prefix("$HOME") {
-                search_strings.push(format!("{home_dir_display}{suffix}/{}", profile.env_file));
-                search_strings.push(format!("~{suffix}/{}", profile.env_file));
-            }
-
-            if search_strings.iter().any(|s| content.contains(s)) {
-                return Some(abbreviate_home(&full_path.as_path().display().to_string()));
-            }
+        if let Ok(content) = std::fs::read_to_string(&full_path)
+            && profile.sources_env(&content, env_dir, user_home.as_path())
+        {
+            return Some(abbreviate_home(&full_path.as_path().display().to_string()));
         }
     }
 
@@ -883,17 +880,11 @@ async fn check_current_resolution(
             print_check(" ", "Version", &style(&resolution.version).green().bright().to_string());
 
             // Check if Node.js is installed
-            let home_dir = vp_shared::EnvConfig::get()
-                .dirs
-                .data
-                .join("js_runtime")
-                .join("node")
-                .join(&resolution.version);
-
-            #[cfg(windows)]
-            let binary_path = home_dir.join("node.exe");
-            #[cfg(not(windows))]
-            let binary_path = home_dir.join("bin").join("node");
+            let binary_path = vp_js_runtime::JsRuntime::managed(
+                vp_js_runtime::JsRuntimeType::Node,
+                &resolution.version,
+            )
+            .get_binary_path();
 
             if tokio::fs::try_exists(&binary_path).await.unwrap_or(false) {
                 print_check(&style(output::CHECK).green().to_string(), "Node binary", "installed");
@@ -1036,8 +1027,22 @@ async fn nvmrc_conflict_finding(
     let project_root = resolution.project_root.as_ref()?;
     let declared = vp_js_runtime::read_nvmrc_file(project_root).await?;
     let version = js_semver::Version::parse(&resolution.version).ok()?;
-    let range = js_semver::Range::parse(declared.as_str()).ok()?;
-    if range.satisfies(&version) {
+    let compatible = if NodeProvider::is_lts_alias(&declared) {
+        // Check the same releases used for resolution. Exact pins stay offline.
+        let lts = match resolution.project_index.as_deref() {
+            Some(index) => NodeProvider::resolve_lts_alias_from_list(&declared, index).ok()?,
+            None if resolution.is_range => {
+                NodeProvider::new().resolve_lts_alias(&declared).await.ok()?
+            }
+            None => NodeProvider::new().resolve_cached_alias(&declared).await?,
+        };
+        // An LTS alias covers the release line, including older patches.
+        version.major == js_semver::Version::parse(&lts).ok()?.major
+            && version.pre_release.is_empty()
+    } else {
+        js_semver::Range::parse(&declared).ok()?.satisfies(&version)
+    };
+    if compatible {
         return None;
     }
 
@@ -1094,25 +1099,21 @@ async fn collect_dev_engines_findings(
         .then(|| pm_pkg.dev_engines.as_ref().and_then(|de| de.package_manager.as_ref()))
         .flatten();
 
-    // .node-version vs devEngines.runtime (semver-aware: only exact .node-version
-    // values can conflict with a declared range). Both sides follow the resolution
-    // walk: the check fires only when a .node-version actually wins resolution, and
-    // the devEngines.runtime declaration may live in an ancestor manifest rather
-    // than the nearest package.json.
+    // Keep checking an exact .node-version when a system Node.js or session override is active.
+    let resolved_from_file =
+        resolution.filter(|node| node.source == ".node-version").map(|node| node.version.as_str());
     if check_node
         && let Ok(Some(resolution)) = vp_js_runtime::resolve_node_version(cwd, true).await
         && resolution.source == vp_js_runtime::VersionSource::NodeVersionFile
-        && let Ok(version) = js_semver::Version::parse(&resolution.version)
+        && let Ok(version) =
+            js_semver::Version::parse(resolved_from_file.unwrap_or(&resolution.version))
         && let Some(declared) = find_nearest_dev_engines_node_version(cwd).await
         && let Ok(range) = js_semver::Range::parse(declared.as_str())
         && !range.satisfies(&version)
     {
         findings.push(DevEnginesFinding::warn(
             "Runtime",
-            format!(
-                ".node-version ({node_version}) does not satisfy devEngines.runtime \"{declared}\"",
-                node_version = resolution.version
-            ),
+            format!(".node-version ({version}) does not satisfy devEngines.runtime \"{declared}\""),
         ));
     }
 
@@ -1386,6 +1387,8 @@ mod tests {
         }
         let resolution = resolved.map(|(version, source)| config::VersionResolution {
             version: version.into(),
+            project_version_spec: None,
+            project_index: None,
             source: source.into(),
             source_path: None,
             project_root: Some(temp_path.clone()),
@@ -1418,26 +1421,30 @@ mod tests {
     // npm-install-checks: "semver version is not in range" (via .node-version)
     #[tokio::test]
     async fn test_dev_engines_findings_node_version_conflict() {
-        let findings = dev_engines_findings_for(
-            &[
-                (".node-version", "20.18.0\n"),
-                (
-                    "package.json",
-                    r#"{"devEngines":{"runtime":{"name":"node","version":"^24.0.0"}}}"#,
-                ),
-            ],
-            None,
-        )
-        .await;
+        for (declared, resolved) in
+            [("20.18.0", None), (">=20", Some(("20.18.0", ".node-version")))]
+        {
+            let findings = dev_engines_findings_for(
+                &[
+                    (".node-version", declared),
+                    (
+                        "package.json",
+                        r#"{"devEngines":{"runtime":{"name":"node","version":"^24.0.0"}}}"#,
+                    ),
+                ],
+                resolved,
+            )
+            .await;
 
-        assert_eq!(findings.len(), 1, "findings: {:?}", messages(&findings));
-        assert!(findings[0].warn);
-        assert_eq!(findings[0].key, "Runtime");
-        assert!(
-            findings[0].message.contains(".node-version (20.18.0) does not satisfy"),
-            "got: {}",
-            findings[0].message
-        );
+            assert_eq!(findings.len(), 1, "findings: {:?}", messages(&findings));
+            assert!(findings[0].warn);
+            assert_eq!(findings[0].key, "Runtime");
+            assert!(
+                findings[0].message.contains(".node-version (20.18.0) does not satisfy"),
+                "got: {}",
+                findings[0].message
+            );
+        }
     }
 
     // npm-install-checks: "semver version is in range" (semver-aware: an exact
@@ -1521,6 +1528,132 @@ mod tests {
         .await;
 
         assert!(findings.is_empty(), "findings: {:?}", messages(&findings));
+    }
+
+    #[tokio::test]
+    async fn test_dev_engines_findings_nvmrc_lts_aliases() {
+        let home = TempDir::new().unwrap();
+        config::with_mock_node_index([(env_vars::VP_HOME, home.path().as_os_str())], || async {
+            NodeProvider::new().fetch_version_index().await.unwrap();
+            for (alias, version) in [
+                ("lts/jod", "24.11.0"),
+                ("lts/*", "22.20.0"),
+                ("lts/-1", "24.11.0"),
+            ] {
+                let findings = dev_engines_findings_for(
+                    &[(".nvmrc", alias), ("package.json", r#"{"engines":{"node":">=22"}}"#)],
+                    Some((version, "engines.node")),
+                )
+                .await;
+                assert_eq!(findings.len(), 1, "{alias}: {:?}", messages(&findings));
+                assert!(findings[0].warn);
+                assert_eq!(
+                    findings[0].message,
+                    format!(".nvmrc \"{alias}\" does not include resolved Node.js {version} from engines.node")
+                );
+            }
+
+            // Jod resolves to 22.21.0, but an older release on the same line is compatible.
+            for alias in ["lts/jod", "lts/-1", "lts/unknown"] {
+                let findings = dev_engines_findings_for(
+                    &[(".node-version", "22.20.0"), (".nvmrc", alias)],
+                    Some(("22.20.0", ".node-version")),
+                )
+                .await;
+                assert!(findings.is_empty(), "{alias}: {:?}", messages(&findings));
+            }
+        })
+        .await;
+    }
+
+    async fn with_node_project<Fut: Future<Output = ()>>(
+        test: impl FnOnce(AbsolutePathBuf, httpmock::MockServer) -> Fut,
+    ) {
+        let home = TempDir::new().unwrap();
+        let project = TempDir::new().unwrap();
+        let cwd = AbsolutePathBuf::new(project.path().to_path_buf()).unwrap();
+        let server = httpmock::MockServer::start_async().await;
+        vp_shared::EnvConfig::with_vars_async(
+            [
+                (env_vars::VP_HOME, home.path().as_os_str()),
+                (env_vars::VP_NODE_DIST_MIRROR, std::ffi::OsStr::new(&server.base_url())),
+            ],
+            |_| test(cwd, server),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn doctor_reuses_the_project_index_for_nvmrc_aliases() {
+        with_node_project(|cwd, server| async move {
+            tokio::fs::write(cwd.join("package.json"), r#"{"engines":{"node":">=22"}}"#)
+                .await
+                .unwrap();
+            let index = server.mock(|when, then| {
+                when.path("/index.json");
+                // Expire immediately so the disk cache cannot hide a second lookup.
+                then.status(200).header("Cache-Control", "max-age=0").json_body(
+                    serde_json::json!([
+                        {"version": "v24.22.1", "lts": "Krypton"},
+                        {"version": "v22.23.4", "lts": "Jod"}
+                    ]),
+                );
+            });
+            for (run, alias) in ["lts/jod", "lts/-1"].into_iter().enumerate() {
+                tokio::fs::write(cwd.join(".nvmrc"), alias).await.unwrap();
+                let resolution = config::resolve_version_from_files(&cwd).await.unwrap();
+                assert_eq!(resolution.version, "24.22.1");
+                let finding = nvmrc_conflict_finding(Some(&resolution)).await.unwrap();
+                assert!(finding.warn);
+                assert!(finding.message.contains(alias));
+                index.assert_calls_async(run + 1).await;
+            }
+
+            let binary =
+                vp_js_runtime::JsRuntime::managed(vp_js_runtime::JsRuntimeType::Node, "24.22.1")
+                    .get_binary_path();
+            tokio::fs::create_dir_all(binary.parent().unwrap()).await.unwrap();
+            tokio::fs::write(binary, "node").await.unwrap();
+            let resolution = config::resolve_version_from_files(&cwd).await.unwrap();
+            assert!(resolution.project_index.is_none());
+            index.assert_calls_async(2).await;
+            assert!(nvmrc_conflict_finding(Some(&resolution)).await.unwrap().warn);
+            index.assert_calls_async(3).await;
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn doctor_checks_exact_pins_without_fetching_the_node_index() {
+        for cache_control in [Some("max-age=3600"), Some("max-age=0"), None] {
+            with_node_project(|cwd, server| async move {
+                tokio::fs::write(cwd.join(".node-version"), "24.22.1").await.unwrap();
+                tokio::fs::write(cwd.join(".nvmrc"), "lts/jod").await.unwrap();
+                if let Some(value) = cache_control {
+                    let seed = server.mock(|when, then| {
+                        when.path("/index.json");
+                        then.status(200)
+                            .header("Cache-Control", value)
+                            .body(r#"[{"version":"v22.23.4","lts":"Jod"}]"#);
+                    });
+                    NodeProvider::new().fetch_version_index().await.unwrap();
+                    seed.delete_async().await;
+                }
+                let requests = server.mock(|when, then| {
+                    when.any_request();
+                    then.status(200).body("[]");
+                });
+                let resolution = config::resolve_version_from_files(&cwd).await.unwrap();
+                let finding = nvmrc_conflict_finding(Some(&resolution)).await;
+                requests.assert_calls_async(0).await;
+                assert_eq!(finding.is_some(), cache_control.is_some(), "{cache_control:?}");
+                if let Some(finding) = finding {
+                    assert!(finding.warn);
+                    assert!(finding.message.contains("lts/jod"));
+                }
+            })
+            .await;
+        }
     }
 
     // npm-install-checks: "invalid name"
@@ -1961,7 +2094,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[ShellProfile {
                         root: ShellProfileRoot::Zsh,
                         path: ".zshenv",
@@ -1997,7 +2130,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[ShellProfile {
                         root: ShellProfileRoot::Fish,
                         path: "fish/conf.d/vite-plus.fish",
@@ -2032,7 +2165,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[ShellProfile {
                         root: ShellProfileRoot::NushellData,
                         path: "nushell/vendor/autoload/vite-plus.nu",
@@ -2044,6 +2177,53 @@ mod tests {
                 assert!(result.unwrap().contains("vite-plus.nu"));
             },
         );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn test_check_profile_files_matches_alternate_quotes_and_skips_comments() {
+        let temp = TempDir::new().unwrap();
+        let fake_home = temp.path().join("home");
+        std::fs::create_dir_all(&fake_home).unwrap();
+        let profile = fake_home.join(".profile");
+
+        // (profile content, whether the env sourcing must be reported). The matcher tests in
+        // `commands::shell` cover the other spellings.
+        let cases = [
+            // Quotes that close around `$HOME` still source the env file.
+            ("[ -f \"$HOME\"/.vite-plus/env ] && . \"$HOME\"/.vite-plus/env\n", true),
+            // A commented-out line does not configure the profile.
+            ("# . \"$HOME/.vite-plus/env\"\n", false),
+        ];
+
+        for (content, expected) in cases {
+            std::fs::write(&profile, content).unwrap();
+            temp_env::with_vars(
+                [
+                    ("HOME", Some(fake_home.as_os_str())),
+                    ("ZDOTDIR", None),
+                    ("XDG_CONFIG_HOME", None),
+                    ("XDG_DATA_HOME", None),
+                ],
+                || {
+                    let result = check_profile_files(
+                        &fake_home.join(".vite-plus"),
+                        &[ShellProfile {
+                            root: ShellProfileRoot::Home,
+                            path: ".profile",
+                            env_file: "env",
+                            kind: ShellProfileKind::Main,
+                        }],
+                    );
+                    assert_eq!(
+                        result.is_some(),
+                        expected,
+                        "content {content:?} reported {:?}",
+                        result
+                    );
+                },
+            );
+        }
     }
 
     #[test]
@@ -2065,7 +2245,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[
                         ShellProfile {
                             root: ShellProfileRoot::Home,
@@ -2107,7 +2287,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[ShellProfile {
                         root: ShellProfileRoot::Fish,
                         path: "fish/config.fish",
@@ -2146,7 +2326,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[ShellProfile {
                         root: ShellProfileRoot::NushellData,
                         path: "nushell/vendor/autoload/vite-plus.nu",
@@ -2179,7 +2359,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[
                         ShellProfile {
                             root: ShellProfileRoot::Home,
@@ -2220,7 +2400,7 @@ mod tests {
             ],
             || {
                 let result = check_profile_files(
-                    "$HOME/.vite-plus",
+                    &fake_home.join(".vite-plus"),
                     &[ShellProfile {
                         root: ShellProfileRoot::Zsh,
                         path: ".zshenv",

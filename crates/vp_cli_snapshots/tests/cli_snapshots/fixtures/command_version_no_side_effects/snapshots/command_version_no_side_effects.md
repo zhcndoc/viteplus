@@ -1,34 +1,34 @@
-# 命令版本无副作用
+# command_version_no_side_effects
 
 ## `vp --version`
 
-应输出版本
+should print version
 
 ```
-VITE+ - Web 统一工具链
+VITE+ - The Unified Toolchain for the Web
 
 vp <version>
 
-本地 vite-plus：
+Local vite-plus:
   vite-plus  <version>
 
-工具：
-  vite             <version>
-  rolldown         <version>
-  vitest           <version>
-  oxfmt            <version>
-  oxlint           <version>
-  oxlint-tsgolint  <version>
-  tsdown           <version>
+Tools:
+  vite      <version>
+  rolldown  <version>
+  vitest    <version>
+  oxfmt     <version>
+  oxlint    <version>
+  tsrs      <version>
+  tsdown    <version>
 
-环境：
-  包管理器         未找到
+Environment:
+  Package manager  Not found
   Node.js          <version>
 ```
 
 ## `vpt stat-file .node-version --assert missing`
 
-.node-version 无副作用
+no .node-version side effect
 
 ```
 .node-version: missing

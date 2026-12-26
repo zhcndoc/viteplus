@@ -134,7 +134,7 @@ setup when needed. Explicit installer requests also run setup.
 ├── js_runtime/node/<node-version>/
 │   ├── bin/node
 │   └── lib/node_modules/npm/        # included in the Node.js distribution
-├── package_manager/pnpm/<pnpm-version>/pnpm/
+├── package_manager/pnpm/.verified-v1/<pnpm-version>/<key>/pnpm/
 └── cli-packages/A/<platform>/
     ├── bin/vp-install-lock.yaml      # copy of the published lockfile
     ├── package.json
@@ -274,10 +274,7 @@ shows its own upgrade command and the optional switch to the tap.
 The [release workflow](../.github/workflows/release.yml) advances the stable formula
 after publication:
 
-1. The [updater](../.github/scripts/update-homebrew-formula.mjs) checks the release
-   tag for the tap formula, verifies all release archives, and waits for matching
-   npm packages. Automation opens `release/homebrew-vX.Y.Z` with the formula's
-   versioned URLs and checksums.
+1. [更新工具](../.github/scripts/update-homebrew-formula.mjs)检查 tap 配方对应的发布标签、验证所有发行归档文件，并等待匹配的 npm 包。自动化流程会创建 `release/homebrew-vX.Y.Z`，其中包含配方的版本化 URL 和校验和，并添加 `ci: homebrew-release` 标签。
 2. The PR runs [published-artifact checks](../.github/workflows/test-homebrew-published.yml)
    on all four platforms. They install its formula, check first use, then run
    `fmt`, `lint`, and `build` without project-local dependencies.
@@ -316,11 +313,13 @@ and synthetic credentials. In addition to the published-artifact checks, cover:
 - Upgrade and old-keg removal with both shim directories, including `pn` and `pnx`.
 - Independent account data, migration, `vp implode`, and Homebrew uninstall.
 
-PR installation checks require the `test: install-e2e` label and cover macOS ARM64
-and Linux ARM64/x64. The workflow also supports manual runs on these platforms.
-Pushes to `main` do not run this workflow. Formula-update PRs run published-artifact
-checks automatically on all four supported platforms, without that label or a
-source build. PR tests receive no publishing credentials.
+默认情况下，更改配方或 Homebrew 集成（包括其测试和工作流）的 PR 会运行安装工作流。该工作流在 macOS ARM64 和 Linux ARM64/x64 上构建 CLI，并测试安装和升级。维护者也可以手动启动。PR 测试不会收到发布凭据。
+
+对于已发布的版本，当 PR 带有 `ci: homebrew-release` 标签且仅更改 `HomebrewFormula/vp.rb` 时，CI 会跳过完整的 CLI 测试矩阵和本地 Homebrew 构建。四项已发布构件检查仍然都必须通过。`main` 上的配方更新会运行 CI 和生态系统 CI。推送到 `main` 不会触发 Homebrew 安装工作流。
+
+- 在推送手动修复前移除发布标签。下一次推送会恢复完整测试。仅移除标签不会触发运行。
+- 添加 `test: install-e2e` 可在当前提交上运行 CLI 测试矩阵和本地 Homebrew 构建。
+- 添加 `test: sfw` 可运行 CLI 测试矩阵和 Socket Firewall 测试。
 
 ## Tradeoffs
 

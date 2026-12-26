@@ -106,8 +106,8 @@ Foreground `vp` starts
 
 位置：
 
-- 缓存：`~/.vite-plus/cache/upgrade-check.json`
-- 跨进程锁：`~/.vite-plus/cache/upgrade-check.lock`
+- 缓存：`<CACHE>/upgrade-check.json`
+- 跨进程锁：`<CACHE>/upgrade-check.lock`
 
 格式（为简单起见，每行一个 JSON）：
 
@@ -158,7 +158,7 @@ vp 有可用更新：0.1.0 → 0.2.0，运行 `vp upgrade`
 在以下情况下**不会**显示提示：
 
 | 条件                            | 原因                                                         |
-| ------------------------------- | ------------------------------------------------------------ |
+| ------------------------------- | --------------------------------------------------------------- |
 | `VP_NO_UPDATE_CHECK=1`          | 显式退出                                                   |
 | 设置了 `CI`                     | CI 环境不应看到升级提示                                     |
 | 设置了 `VP_CLI_TEST`            | 测试环境                                                   |
@@ -277,17 +277,16 @@ if options.background_check {
 
 ### 手动测试
 
-```bash
-# Clear cache to force a fresh check
-rm ~/.vite-plus/cache/upgrade-check.json
+如需强制重新检查，请从测试安装解析出的[缓存目录](./directory-layout.md#category-mapping)中移除 `upgrade-check.json`。
 
+```bash
 # Run an eligible foreground command to launch the check
 vp build
 
 # Run again after the background request completes — should not re-query (cached)
 vp build
 
-# 禁用并验证
+# Disable and verify
 VP_NO_UPDATE_CHECK=1 vp build
 ```
 

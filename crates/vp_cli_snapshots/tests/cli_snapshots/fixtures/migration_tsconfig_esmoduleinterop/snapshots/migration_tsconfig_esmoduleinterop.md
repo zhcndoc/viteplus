@@ -1,29 +1,30 @@
-# 迁移_tsconfig_esmoduleinterop
+# migration_tsconfig_esmoduleinterop
 
 ## `vp migrate --no-interactive`
 
-应从 tsconfig.json 中移除 esModuleInterop: false
+should update tsconfig options that TypeScript 7 removed
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移至 Vite+ <version>
+◇ Migrated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 已应用 4 项配置更新
-! 警告：
-  - 已从 tsconfig.json 中移除 `"esModuleInterop": false` — 此选项已弃用。请参阅 https://github.com/oxc-project/tsgolint/issues/351、https://github.com/microsoft/TypeScript/issues/62529
-  - 已从 tsconfig.json 中移除 `"allowSyntheticDefaultImports": false` — 此选项已弃用。请参阅 https://github.com/oxc-project/tsgolint/issues/351、https://github.com/microsoft/TypeScript/issues/62529
+• 5 config updates applied
+! Warnings:
+  - Removed `"esModuleInterop": false` from tsconfig.json — this option has been deprecated. See https://github.com/microsoft/TypeScript/issues/62529
+  - Removed `"allowSyntheticDefaultImports": false` from tsconfig.json — this option has been deprecated. See https://github.com/microsoft/TypeScript/issues/62529
 ```
 
 ## `vpt print-file tsconfig.json`
 
-验证已移除 esModuleInterop: false
+check tsconfig.json
 
 ```
 {
   "compilerOptions": {
     "target": "ES2023",
     "module": "ESNext",
+    "moduleResolution": "bundler",
     "strict": true
   }
 }
@@ -31,7 +32,7 @@ VITE+ - Web 的统一工具链
 
 ## `vpt print-file vite.config.ts`
 
-检查 vite.config.ts
+check vite.config.ts
 
 ```
 import { defineConfig } from 'vite-plus';
@@ -41,13 +42,13 @@ export default defineConfig({
     "*": "vp check --fix"
   },
   fmt: {},
-  lint: {"jsPlugins":[{"name":"vite-plus","specifier":"vite-plus/oxlint-plugin"}],"rules":{"vite-plus/prefer-vite-plus-imports":"error"},"options":{"typeAware":true,"typeCheck":true}},
+  lint: {"rules":{"vite-plus/prefer-vite-plus-imports":"error","vite-plus/vitest-matcher-types":"error"},"jsPlugins":[{"name":"vite-plus","specifier":"vite-plus/oxlint-plugin"}],"options":{"typeAware":true,"typeCheck":true}},
 });
 ```
 
 ## `vpt print-file package.json`
 
-检查 package.json
+check package.json
 
 ```
 {
@@ -63,7 +64,7 @@ export default defineConfig({
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-检查 pnpm-workspace.yaml 是否包含 overrides 和 catalog
+check pnpm-workspace.yaml has overrides and catalog
 
 ```
 catalog:

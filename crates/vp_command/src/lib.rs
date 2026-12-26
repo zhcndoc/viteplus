@@ -13,21 +13,24 @@ use std::{
     process::{ExitStatus, Stdio},
 };
 
+#[cfg(feature = "fspy")]
 use bitflags::bitflags;
 use tokio::process::Command;
-use tokio_util::sync::CancellationToken;
 use vp_error::Error;
-use vt_path::{AbsolutePath, AbsolutePathBuf, RelativePathBuf};
+#[cfg(feature = "fspy")]
+use vt_path::RelativePathBuf;
+use vt_path::{AbsolutePath, AbsolutePathBuf};
 
 mod external_tool;
 mod ps1_shim;
 
 pub use external_tool::{
     ExternalToolQuery, FirstPathMatch, classify_first_path_match, find_external_tool,
-    is_managed_install,
+    is_global_package, is_managed_install,
 };
-pub use ps1_shim::rewrite_cmd_to_powershell;
+pub use ps1_shim::{is_in_node_modules_bin, rewrite_cmd_to_powershell};
 
+#[cfg(feature = "fspy")]
 bitflags! {
     /// File-system operations observed for one path.
     ///
@@ -42,6 +45,7 @@ bitflags! {
 }
 
 /// Result of running a command with fspy tracking.
+#[cfg(feature = "fspy")]
 #[derive(Debug)]
 pub struct FspyCommandResult {
     /// The termination status of the command.
@@ -199,11 +203,12 @@ where
     let cwd = cwd.as_ref();
     let (program, prefix_args) = resolve_program(bin_name, envs, cwd)?;
     let args: Vec<OsString> = args.into_iter().map(|s| s.as_ref().to_owned()).collect();
+    // User args can carry tokens or one-time passwords, so log only their count.
     tracing::debug!(
         target: "vp_command::spawn",
         program = %program.as_path().display(),
         prefix_args = ?prefix_args,
-        args = ?args,
+        arg_count = args.len(),
         cwd = %cwd.as_path().display(),
         "spawn",
     );
@@ -228,6 +233,7 @@ where
 /// # Returns
 ///
 /// Returns a `FspyCommandResult` containing the exit status and path accesses.
+#[cfg(feature = "fspy")]
 pub async fn run_command_with_fspy<I, S>(
     bin_name: &str,
     args: I,
@@ -243,7 +249,7 @@ where
     tracing::debug!(
         target: "vp_command::spawn",
         bin_name,
-        args = ?args,
+        arg_count = args.len(),
         cwd = %cwd.as_path().display(),
         "spawn (fspy)",
     );
@@ -265,23 +271,19 @@ where
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
 
-    // fix stdio streams on unix
+    // fspy::Command has no `pre_exec` hook, so clear FD_CLOEXEC on this
+    // process's stdio before spawning; the child then inherits them.
     #[cfg(unix)]
-    unsafe {
-        cmd.pre_exec(|| {
-            fix_stdio_streams();
-            Ok(())
-        });
-    }
+    fix_stdio_streams();
 
-    let child = cmd.spawn(CancellationToken::new()).await.map_err(|e| Error::Anyhow(e.into()))?;
-    let termination = child.wait_handle.await?;
-    let tracked_accesses = termination.path_accesses.map_err(|e| Error::Anyhow(e.into()))?;
+    let (mut child, tracker) = cmd.spawn().map_err(|e| Error::Anyhow(e.into()))?;
+    let status = child.wait().await?;
+    let tracked_accesses = tracker.finish().map_err(|e| Error::Anyhow(e.into()))?;
 
     let mut path_accesses = HashMap::<RelativePathBuf, AccessMode>::new();
     for access in tracked_accesses.iter() {
         tracing::debug!("Path access: {:?}", access);
-        let (ipc_path, mode) = match access {
+        let (tracked_path, mode) = match access {
             fspy::PathAccess::Read(path) => (path, AccessMode::READ),
             fspy::PathAccess::Write(path) => (path, AccessMode::WRITE),
             fspy::PathAccess::ReadWrite(path) => (path, AccessMode::READ | AccessMode::WRITE),
@@ -291,27 +293,21 @@ where
             // out of this map, as before fspy reported them.
             fspy::PathAccess::RenameTarget(_) | fspy::PathAccess::Mkdir(_) => continue,
         };
-        let relative_path = ipc_path
-            .strip_path_prefix(cwd, |strip_result| {
-                let Ok(stripped_path) = strip_result else {
-                    return None;
-                };
-                if stripped_path.as_os_str().is_empty() {
-                    return None;
-                }
-                tracing::debug!("stripped_path: {:?}", stripped_path);
-                Some(RelativePathBuf::new(stripped_path).map_err(|err| {
-                    Error::InvalidRelativePath { path: stripped_path.into(), reason: err }
-                }))
-            })
-            .transpose()?;
-        let Some(relative_path) = relative_path else {
+        let path = tracked_path.to_path();
+        // The command has already run, so an invalid path must not make it fail.
+        let Some(Ok(Some(relative_path))) =
+            AbsolutePath::new(&path).map(|abs_path| abs_path.strip_prefix(cwd))
+        else {
             continue;
         };
+        if relative_path.as_str().is_empty() {
+            continue;
+        }
+        tracing::debug!("stripped_path: {:?}", relative_path);
         path_accesses.entry(relative_path).and_modify(|existing| *existing |= mode).or_insert(mode);
     }
 
-    Ok(FspyCommandResult { status: termination.status, path_accesses })
+    Ok(FspyCommandResult { status, path_accesses })
 }
 
 #[cfg(unix)]
@@ -400,8 +396,11 @@ impl Drop for TerminalStateGuard {
         // SAFETY: fd comes from stdin/stdout/stderr and the guard does not outlive the process
         let borrowed_fd = unsafe { BorrowedFd::borrow_raw(self.fd) };
 
-        // Best effort: ignore errors during cleanup
-        let _ = tcsetattr(borrowed_fd, SetArg::TCSANOW, &self.original);
+        // Best effort: ignore errors during cleanup. A background job would be stopped by
+        // SIGTTOU, and the shell restored its own modes when it moved this job there.
+        if !vp_shared::is_background_job(self.fd) {
+            let _ = tcsetattr(borrowed_fd, SetArg::TCSANOW, &self.original);
+        }
 
         // SAFETY: restores the signal disposition captured by save().
         if let Some(original_sigint) = self.original_sigint.take() {
@@ -596,6 +595,7 @@ mod tests {
     }
 
     mod run_command_tests {
+        use vp_shared::EnvConfig;
 
         use super::*;
 
@@ -609,7 +609,10 @@ mod tests {
                 "PATH".to_string(),
                 std::env::var_os("PATH").unwrap_or_default().into_string().unwrap(),
             )]);
-            let result = run_command("npm", &["--version"], &envs, &temp_dir_path).await;
+            let result = EnvConfig::with_path_tools_async(|| {
+                run_command("npm", &["--version"], &envs, &temp_dir_path)
+            })
+            .await;
             assert!(result.is_ok(), "Should run command successfully, but got error: {:?}", result);
         }
 
@@ -632,7 +635,10 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "fspy")]
     mod run_command_with_fspy_tests {
+        use vp_shared::EnvConfig;
+
         use super::*;
 
         #[tokio::test]
@@ -645,9 +651,10 @@ mod tests {
                 "PATH".to_string(),
                 std::env::var_os("PATH").unwrap_or_default().into_string().unwrap(),
             )]);
-            let result =
+            let result = EnvConfig::with_path_tools_async(|| {
                 run_command_with_fspy("node", &["-p", "process.cwd()"], &envs, &temp_dir_path)
-                    .await;
+            })
+            .await;
             assert!(result.is_ok(), "Should run command successfully, but got error: {:?}", result);
             let cmd_result = result.unwrap();
             assert!(cmd_result.status.success());
@@ -663,12 +670,17 @@ mod tests {
                 "PATH".to_string(),
                 std::env::var_os("PATH").unwrap_or_default().into_string().unwrap(),
             )]);
-            let result = run_command_with_fspy(
-                "node",
-                &["-p", "fs.writeFileSync(path.join(process.cwd(), 'package.json'), '{}');'done'"],
-                &envs,
-                &temp_dir_path,
-            )
+            let result = EnvConfig::with_path_tools_async(|| {
+                run_command_with_fspy(
+                    "node",
+                    &[
+                        "-p",
+                        "fs.writeFileSync(path.join(process.cwd(), 'package.json'), '{}');'done'",
+                    ],
+                    &envs,
+                    &temp_dir_path,
+                )
+            })
             .await;
             assert!(result.is_ok(), "Should run command successfully, but got error: {:?}", result);
             let cmd_result = result.unwrap();
@@ -698,12 +710,14 @@ mod tests {
                 "PATH".to_string(),
                 std::env::var_os("PATH").unwrap_or_default().into_string().unwrap(),
             )]);
-            let result = run_command_with_fspy(
-                "node",
-                &["-p", "fs.writeFileSync(path.join(process.cwd(), 'package.json'), '{}'); fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'); 'done'"],
-                &envs,
-                &temp_dir_path,
-            )
+            let result = EnvConfig::with_path_tools_async(|| {
+                run_command_with_fspy(
+                    "node",
+                    &["-p", "fs.writeFileSync(path.join(process.cwd(), 'package.json'), '{}'); fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'); 'done'"],
+                    &envs,
+                    &temp_dir_path,
+                )
+            })
             .await;
             assert!(result.is_ok(), "Should run command successfully, but got error: {:?}", result);
             let cmd_result = result.unwrap();
@@ -720,6 +734,36 @@ mod tests {
                 .expect("package.json should be in path accesses");
             assert!(path_access.contains(AccessMode::WRITE));
             assert!(path_access.contains(AccessMode::READ));
+        }
+
+        /// Yarn on Windows looks up `<cwd>\C:\Temp/xfs-1/bin`. A backslash in a file name
+        /// is as invalid in a relative path, and lets this test run on each platform.
+        #[tokio::test]
+        async fn test_run_command_with_fspy_ignores_invalid_relative_paths() {
+            let temp_dir = create_temp_dir();
+            let temp_dir_path =
+                AbsolutePathBuf::new(temp_dir.path().canonicalize().unwrap().to_path_buf())
+                    .unwrap();
+            let envs = HashMap::from([(
+                "PATH".to_string(),
+                std::env::var_os("PATH").unwrap_or_default().into_string().unwrap(),
+            )]);
+            let script = r"
+                const name = process.platform === 'win32' ? 'C:\\Temp/xfs-1/bin' : 'back\\slash';
+                try { fs.readFileSync(process.cwd() + path.sep + name); } catch {}
+                fs.writeFileSync(path.join(process.cwd(), 'package.json'), '{}');
+            ";
+            let result = EnvConfig::with_path_tools_async(|| {
+                run_command_with_fspy("node", ["-e", script], &envs, &temp_dir_path)
+            })
+            .await
+            .unwrap();
+            assert!(result.status.success());
+            let path_access = result
+                .path_accesses
+                .get(&RelativePathBuf::new("package.json").unwrap())
+                .expect("package.json should be in path accesses");
+            assert!(path_access.contains(AccessMode::WRITE));
         }
 
         #[tokio::test]
@@ -741,8 +785,59 @@ mod tests {
                     .err()
                     .unwrap()
                     .to_string()
-                    .contains("could not resolve the full path of program 'npm-not-exists'")
+                    .contains("could not find program 'npm-not-exists'")
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_guard_leaves_a_background_terminal_alone() {
+        use std::os::fd::AsRawFd;
+
+        use nix::{libc, pty::openpty};
+
+        let pty = openpty(None, None).unwrap();
+        let slave = pty.slave.as_raw_fd();
+
+        // Only a new session can make the pty its controlling terminal, so fork.
+        // SAFETY: the children neither allocate nor take locks before `_exit`.
+        let status = unsafe {
+            let session = libc::fork();
+            assert!(session >= 0, "fork failed");
+            if session == 0 {
+                // A new session on the pty as stdin, whose group is the foreground job.
+                if libc::login_tty(slave) == -1 {
+                    libc::_exit(3);
+                }
+                let job = libc::fork();
+                if job == 0 {
+                    // Another group in the session is a background job.
+                    libc::setpgid(0, 0);
+                    let guard = TerminalStateGuard::save(libc::STDIN_FILENO);
+                    let saved = guard.is_some();
+                    drop(guard);
+                    libc::_exit(i32::from(!saved));
+                }
+                let mut status = 0;
+                libc::waitpid(job, &raw mut status, libc::WUNTRACED);
+                if libc::WIFSTOPPED(status) {
+                    libc::kill(job, libc::SIGKILL);
+                    libc::_exit(2);
+                }
+                libc::_exit(if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 4 });
+            }
+            let mut status = 0;
+            libc::waitpid(session, &raw mut status, 0);
+            status
+        };
+
+        // A session that died from a signal also reports exit status 0.
+        assert!(libc::WIFEXITED(status), "session ended abnormally: {status:#x}");
+        assert_eq!(
+            libc::WEXITSTATUS(status),
+            0,
+            "1: guard not saved, 2: stopped by SIGTTOU, 3: no session, 4: job ended abnormally"
+        );
     }
 }

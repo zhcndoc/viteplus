@@ -38,12 +38,10 @@ pnpm.overrides 保持为 catalog：（未内联为具体版本）
     },
     "peerDependencyRules": {
       "allowAny": [
-        "vite",
-        "vitest"
+        "vite"
       ],
       "allowedVersions": {
-        "vite": "*",
-        "vitest": "*"
+        "vite": "*"
       }
     }
   }

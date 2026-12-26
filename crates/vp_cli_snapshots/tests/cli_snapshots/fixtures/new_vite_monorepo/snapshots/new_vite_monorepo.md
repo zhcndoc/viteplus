@@ -1,13 +1,13 @@
-# 新的 vite 单仓库
+# new_vite_monorepo
 
 ## `vp create vite:monorepo --no-interactive --git --editor vscode`
 
-使用默认值创建 monorepo
+create monorepo with default values
 
 
 ## `vpt list-dir vite-plus-monorepo`
 
-检查已创建的文件
+check files created
 
 ```
 AGENTS.md
@@ -22,7 +22,7 @@ vite.config.ts
 
 ## `vpt print-file vite-plus-monorepo/package.json`
 
-检查 package.json
+check package.json
 
 ```
 {
@@ -36,6 +36,7 @@ vite.config.ts
     "prepare": "vp config"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
     "vite-plus": "catalog:"
   },
   "devEngines": {
@@ -53,9 +54,10 @@ vite.config.ts
 
 ## `vpt print-file vite-plus-monorepo/vite.config.ts`
 
-检查 vite 配置是否启用了缓存
+check vite config has cache enabled
 
 ```
+import cloudflare from "@cloudflare/oxlint-config/vite-plus";
 import { defineConfig } from "vite-plus";
 
 export default defineConfig({
@@ -64,9 +66,21 @@ export default defineConfig({
   },
   fmt: {},
   lint: {
+    extends: [cloudflare],
+    env: cloudflare.env,
+    ignorePatterns: [...cloudflare.ignorePatterns, "**/worker-configuration.d.ts"],
+    options: { typeCheck: true },
     jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
-    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
-    options: { typeAware: true, typeCheck: true },
+    rules: {
+      "no-console": ["error", { allow: ["error"] }],
+      "react/jsx-no-target-blank": "off",
+      "typescript/no-non-null-assertion": "off",
+      "vite-plus/prefer-vite-plus-imports": "error",
+    },
+    overrides: [
+      { files: ["**/*.svelte", "**/*.svelte.ts", "**/*.svelte.js"], env: { svelte: true } },
+      { files: ["**/*.vue"], env: { vue: true } },
+    ],
   },
   run: {
     cache: true,
@@ -74,9 +88,63 @@ export default defineConfig({
 });
 ```
 
+## `vpt write-file vite-plus-monorepo/equality.js 'export const isMissing = (value) => value == null;'`
+
+
+## `cd vite-plus-monorepo && vp lint --format unix equality.js`
+
+the Cloudflare preset rejects loose equality with null
+
+**Exit code:** 1
+
+```
+VITE+ - The Unified Toolchain for the Web
+
+equality.js:1:43: Expected === and instead saw == [Error/eslint(eqeqeq)]
+
+1 problem
+```
+
+## `vpt write-file vite-plus-monorepo/apps/website/src/Counter.svelte '<script>let count = $state(0);</script><button onclick={() => count++}>{count}</button>'`
+
+
+## `vpt write-file vite-plus-monorepo/apps/website/src/counter.svelte.js 'export const counter = $state({ count: 0 });'`
+
+
+## `vpt write-file vite-plus-monorepo/apps/website/src/Title.vue '<script setup>defineProps(["title"]);</script>'`
+
+
+## `cd vite-plus-monorepo && vp lint apps/website/src/Counter.svelte apps/website/src/counter.svelte.js apps/website/src/Title.vue`
+
+the root config recognizes Svelte runes and Vue compiler macros
+
+```
+VITE+ - The Unified Toolchain for the Web
+
+Found 0 warnings and 0 errors.
+Finished in <duration> on 3 files with <n> rules using <n> threads.
+```
+
+## `vpt replace-file-content vite-plus-monorepo/apps/website/src/Title.vue defineProps definePropps`
+
+
+## `cd vite-plus-monorepo && vp lint --format unix apps/website/src/Title.vue`
+
+no-undef still reports a misspelled Vue macro
+
+**Exit code:** 1
+
+```
+VITE+ - The Unified Toolchain for the Web
+
+apps/website/src/Title.vue:1:15: 'definePropps' is not defined. [Error/eslint(no-undef)]
+
+1 problem
+```
+
 ## `vpt print-file vite-plus-monorepo/pnpm-workspace.yaml`
 
-检查工作区配置
+check workspace config
 
 ```
 packages:
@@ -87,7 +155,7 @@ packages:
 catalogMode: prefer
 
 catalog:
-  "@types/node": ^24
+  "@types/node": ^26.6.5
   typescript: ^7.0.2
   vite: npm:@voidzero-dev/vite-plus-core@<version>
   vite-plus: <version>
@@ -97,7 +165,7 @@ overrides:
 
 ## `vpt stat-file vite-plus-monorepo/.gitignore --assert file`
 
-验证 gitignore 已从 _gitignore 重命名
+verify gitignore renamed from _gitignore
 
 ```
 vite-plus-monorepo/.gitignore: file
@@ -105,15 +173,15 @@ vite-plus-monorepo/.gitignore: file
 
 ## `vpt stat-file vite-plus-monorepo/.yarnrc.yml --assert-not file`
 
-验证没有针对 pnpm 的 yarn 配置
+verify no yarn config for pnpm
 
 ```
-vite-plus-monorepo/.yarnrc.yml: 缺失
+vite-plus-monorepo/.yarnrc.yml: missing
 ```
 
 ## `vpt stat-file vite-plus-monorepo/.git --assert dir`
 
-检查 git init
+check git init
 
 ```
 vite-plus-monorepo/.git: dir
@@ -121,28 +189,28 @@ vite-plus-monorepo/.git: dir
 
 ## `vp create vite:monorepo --interactive --verbose --no-git --no-hooks --no-agent --no-editor --package-manager pnpm --directory verbose-no-git-monorepo`
 
-显式的 --no-git 应跳过 verbose monorepo 的 git 提示。
+explicit --no-git should skip verbose monorepo git prompt
 
 
 ## `vpt stat-file verbose-no-git-monorepo/.git --assert-not dir`
 
-检查 verbose --no-git 是否被遵守
+check verbose --no-git is respected
 
 ```
-verbose-no-git-monorepo/.git: 缺失
+verbose-no-git-monorepo/.git: missing
 ```
 
 ## `vpt stat-file vite-plus-monorepo/.vscode/settings.json --assert file`
 
-检查已创建的 VS Code 设置
+check VS Code settings created
 
 ```
-vite-plus-monorepo/.vscode/settings.json: 文件
+vite-plus-monorepo/.vscode/settings.json: file
 ```
 
 ## `vpt stat-file vite-plus-monorepo/.vscode/extensions.json --assert file`
 
-检查 VS Code 扩展是否已创建
+check VS Code extensions created
 
 ```
 vite-plus-monorepo/.vscode/extensions.json: file
@@ -150,23 +218,23 @@ vite-plus-monorepo/.vscode/extensions.json: file
 
 ## `node check-trackable.cjs vite-plus-monorepo .vscode/settings.json`
 
-检查 VS Code 设置是否可跟踪
+check VS Code settings are trackable
 
 ```
-.vscode/settings.json 可跟踪
+.vscode/settings.json trackable
 ```
 
 ## `node check-trackable.cjs vite-plus-monorepo .vscode/extensions.json`
 
-检查 VS Code 扩展是否可追踪
+check VS Code extensions are trackable
 
 ```
-.vscode/extensions.json 可追踪
+.vscode/extensions.json trackable
 ```
 
 ## `vpt list-dir vite-plus-monorepo/apps`
 
-检查 apps 目录已创建
+check apps directory created
 
 ```
 website
@@ -174,7 +242,7 @@ website
 
 ## `vpt print-file vite-plus-monorepo/apps/website/package.json`
 
-验证 website 为 pnpm 保留了 vite 别名（工作区覆盖仍然有效）
+check website keeps aliased vite for pnpm (workspace override stays effective)
 
 ```
 {
@@ -188,7 +256,7 @@ website
     "preview": "vp preview"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
+    "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   }
@@ -197,13 +265,13 @@ website
 
 ## `vpt print-file vite-plus-monorepo/packages/utils/package.json`
 
-检查 utils 是否将 vite-plus 规范化为 catalog：
+check utils normalizes vite-plus to catalog:
 
 ```
 {
   "name": "utils",
   "version": "0.0.0",
-  "description": "用于创建 TypeScript 包的起始模板。",
+  "description": "A starter for creating a TypeScript package.",
   "homepage": "https://github.com/author/library#readme",
   "bugs": {
     "url": "https://github.com/author/library/issues"
@@ -233,9 +301,9 @@ website
     "prepublishOnly": "vp run build"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "catalog:",
     "bumpp": "^12.3.0",
-    "typescript": "^7.0.2",
+    "typescript": "catalog:",
     "vite-plus": "catalog:"
   }
 }
@@ -243,12 +311,12 @@ website
 
 ## `cd vite-plus-monorepo && vp create --no-interactive vite:application`
 
-以非交互模式创建应用。
+create application in non-interactive mode
 
 
 ## `vpt list-dir vite-plus-monorepo/apps`
 
-检查 apps 目录是否已创建
+check apps directory created
 
 ```
 vite-plus-application
@@ -257,7 +325,7 @@ website
 
 ## `vpt list-dir vite-plus-monorepo/apps/vite-plus-application/package.json`
 
-检查 vite-plus-application 的 package.json
+check vite-plus-application package.json
 
 ```
 vite-plus-monorepo/apps/vite-plus-application/package.json
@@ -265,33 +333,38 @@ vite-plus-monorepo/apps/vite-plus-application/package.json
 
 ## `vpt stat-file vite-plus-monorepo/apps/vite-plus-application/.vscode --assert missing`
 
-在没有 `--editor` 的情况下创建 monorepo 包时，不应写入 VS Code 配置
+monorepo package create without --editor should not write VS Code config
 
 ```
-vite-plus-monorepo/apps/vite-plus-application/.vscode: 缺失
+vite-plus-monorepo/apps/vite-plus-application/.vscode: missing
 ```
 
-## `cd vite-plus-monorepo && vp create --no-interactive vite:application --directory apps/no-editor --no-editor`
+## `cd vite-plus-monorepo && vp create --no-interactive vite:application --directory apps/no-editor --no-editor -- --template vanilla-ts`
 
-在 monorepo 中创建明确选择不使用编辑器的应用
+create a vanilla-ts application with explicit editor opt-out inside monorepo
 
 
 ## `vpt stat-file vite-plus-monorepo/apps/no-editor/.vscode --assert missing`
 
---no-editor 不应写入 VS Code 配置
+--no-editor should not write VS Code config
 
 ```
 vite-plus-monorepo/apps/no-editor/.vscode: missing
 ```
 
+## `cd vite-plus-monorepo && vp lint --format unix apps/no-editor/src/main.ts`
+
+the additional vanilla-ts app passes the workspace lint rules
+
+
 ## `cd vite-plus-monorepo && vp create --no-interactive vite:application --directory apps/editor-opt-in --editor vscode`
 
-在 monorepo 中创建显式选择编辑器的应用。
+create application with explicit editor opt-in inside monorepo
 
 
 ## `vpt stat-file vite-plus-monorepo/apps/editor-opt-in/.vscode/settings.json --assert file`
 
-显式指定 `--editor` 应写入 VS Code 设置
+explicit --editor should write VS Code settings
 
 ```
 vite-plus-monorepo/apps/editor-opt-in/.vscode/settings.json: file
@@ -299,7 +372,7 @@ vite-plus-monorepo/apps/editor-opt-in/.vscode/settings.json: file
 
 ## `vpt stat-file vite-plus-monorepo/apps/editor-opt-in/.vscode/extensions.json --assert file`
 
-显式的 --editor 应写入 VS Code 扩展
+explicit --editor should write VS Code extensions
 
 ```
 vite-plus-monorepo/apps/editor-opt-in/.vscode/extensions.json: file
@@ -307,12 +380,12 @@ vite-plus-monorepo/apps/editor-opt-in/.vscode/extensions.json: file
 
 ## `cd vite-plus-monorepo && vp create --no-interactive vite:library`
 
-以非交互模式创建库。
+create library in non-interactive mode
 
 
 ## `vpt list-dir vite-plus-monorepo/packages/vite-plus-library/package.json`
 
-检查 vite-plus-library 的 package.json
+check vite-plus-library package.json
 
 ```
 vite-plus-monorepo/packages/vite-plus-library/package.json
@@ -320,20 +393,20 @@ vite-plus-monorepo/packages/vite-plus-library/package.json
 
 ## `vpt stat-file vite-plus-monorepo/packages/vite-plus-library/.vscode --assert missing`
 
-monorepo 包创建时不带 --editor 不应写入 VS Code 配置
+monorepo package create without --editor should not write VS Code config
 
 ```
-vite-plus-monorepo/packages/vite-plus-library/.vscode: 缺失
+vite-plus-monorepo/packages/vite-plus-library/.vscode: missing
 ```
 
 ## `cd vite-plus-monorepo && vp create --no-interactive vite:generator`
 
-以非交互模式创建生成器。
+create generator in non-interactive mode
 
 
 ## `vpt list-dir vite-plus-monorepo/tools`
 
-检查 tools 目录是否已创建
+check tools directory created
 
 ```
 vite-plus-generator
@@ -341,14 +414,14 @@ vite-plus-generator
 
 ## `vpt print-file vite-plus-monorepo/tools/vite-plus-generator/package.json`
 
-检查 vite-plus-generator 的 package.json
+check vite-plus-generator package.json
 
 ```
 {
   "name": "vite-plus-generator",
   "version": "0.0.0",
   "private": true,
-  "description": "用于创建 Vite+ 代码生成器的起始模板。",
+  "description": "A starter for creating a Vite+ code generator.",
   "keywords": [
     "vite-plus-generator"
   ],
@@ -359,7 +432,7 @@ vite-plus-generator
     "dev": "node bin/index.ts"
   },
   "dependencies": {
-    "bingo": "^0.16.0",
+    "bingo": "^0.18.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -374,12 +447,12 @@ vite-plus-generator
 
 ## `vp create vite:monorepo --no-interactive --directory my-vite-plus-monorepo`
 
-使用自定义目录创建 monorepo
+create monorepo with custom directory
 
 
 ## `vpt list-dir my-vite-plus-monorepo`
 
-检查已创建的文件
+check files created
 
 ```
 AGENTS.md
@@ -394,7 +467,7 @@ vite.config.ts
 
 ## `vpt print-file my-vite-plus-monorepo/package.json`
 
-检查 package.json
+check package.json
 
 ```
 {
@@ -408,6 +481,7 @@ vite.config.ts
     "prepare": "vp config"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
     "vite-plus": "catalog:"
   },
   "devEngines": {

@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { PackageManager } from '../../types/index.ts';
+import { parseSource } from '../ast-utils.ts';
 import {
   applyVitestV5Migration,
   applyVitestV5NodeMigration,
@@ -15,13 +16,12 @@ import {
   refreshVitestV5Migration,
   vitestV5NeedsMigration,
 } from '../migrator.ts';
-import { parseSource } from '../vitest-v5/ast.ts';
 import { literalTestCommands, migrateVitestV5Command } from '../vitest-v5/commands.ts';
 import { migrateVitestV5Config } from '../vitest-v5/config.ts';
 import { migrateVitestV5Source } from '../vitest-v5/source.ts';
 
 const v4 = { preserveV4: true, browser: true };
-const directories: string[] = [];
+const directories: Array<string> = [];
 afterEach(() => {
   for (const directory of directories.splice(0)) {
     fs.rmSync(directory, { recursive: true, force: true });
@@ -83,19 +83,99 @@ test('clock', () => { vi.setSystemTime(0); });`,
       });
       const plan = planProject(root);
       expect(plan.projects[0].options.temporalPolyfill).toBe(true);
-      const expected = vitest.startsWith('4')
-        ? [
-            expect.objectContaining({
-              code: 'temporal-system-time',
-              file: path.join(root, 'clock.test.ts'),
-            }),
-          ]
-        : [];
+      const temporalFinding = expect.objectContaining({
+        code: 'temporal-system-time',
+        file: path.join(root, 'clock.test.ts'),
+      });
+      const expected = vitest.startsWith('4') ? [temporalFinding] : [];
       expect(plan.findings.filter(({ code }) => code === 'temporal-system-time')).toEqual(expected);
       applyVitestV5Migration(plan);
       expect(
         finishVitestV5Migration(plan).filter(({ code }) => code === 'temporal-system-time'),
       ).toEqual(expected);
+    },
+  );
+
+  it.each([
+    ['4.1.12', 'vitest-pool-workers', 'vitest-pool-workers', '0.23.0', true],
+    ['4.1.12', 'vitest-pool-workers', 'vitest-plugin', '1.13.0', false],
+    ['4.1.12', 'vitest-plugin', 'vitest-plugin', '1.4.2', true],
+    ['4.1.12', 'vitest-plugin', 'vitest-plugin', '1.4.3', false],
+    [undefined, 'vitest-pool-workers', 'vitest-pool-workers', '0.23.0', true],
+    [undefined, 'vitest-plugin', 'vitest-plugin', '1.4.2', false],
+    ['5.1.2', 'vitest-pool-workers', 'vitest-pool-workers', '0.23.0', false],
+  ])(
+    'checks Vitest 5 support on Vitest %s with @cloudflare/%s resolved to %s %s',
+    (vitest, declared, name, version, blocks) => {
+      const root = project({
+        'package.json': JSON.stringify({
+          devDependencies: { vitest, [`@cloudflare/${declared}`]: '*' },
+        }),
+        [`node_modules/@cloudflare/${declared}/package.json`]: JSON.stringify({
+          name: `@cloudflare/${name}`,
+          version,
+        }),
+      });
+      expect(
+        planProject(root).findings.some(
+          ({ code, severity }) => code === 'cloudflare-vitest-plugin' && severity === 'block',
+        ),
+      ).toBe(blocks);
+    },
+  );
+
+  it.each([
+    ['vitest-plugin', '1.4.2', undefined, true],
+    ['vitest-plugin', '1.4.3', undefined, false],
+    ['vitest-plugin', '^1.4.0', undefined, false],
+    ['vitest-plugin', '^1.4.0', '1.4.2(vitest@4.1.12)', true],
+    ['vitest-plugin', '^1.4.0', '1.4.3(vitest@4.1.12)', false],
+    ['vitest-pool-workers', '^0.18.0', undefined, true],
+    ['vitest-pool-workers', 'npm:@cloudflare/vitest-plugin@1.4.8', undefined, false],
+    ['vitest-pool-workers', 'npm:@cloudflare/vitest-plugin@1.4.2', undefined, true],
+    [
+      'vitest-pool-workers',
+      'npm:@cloudflare/vitest-plugin@^1.4.0',
+      '@cloudflare/vitest-plugin@1.4.2(vitest@4.1.12)',
+      true,
+    ],
+  ])(
+    'checks Vitest 5 support of @cloudflare/%s %s without node_modules, locked to %s',
+    (name, spec, locked, blocks) => {
+      const dependency = `@cloudflare/${name}`;
+      for (const specifier of [spec, 'catalog:']) {
+        const root = project({
+          'package.json': JSON.stringify({
+            devDependencies: { vitest: '4.1.12', [dependency]: specifier },
+          }),
+          'pnpm-workspace.yaml': JSON.stringify({ catalog: { [dependency]: spec } }),
+          ...(locked && {
+            'pnpm-lock.yaml': JSON.stringify({
+              importers: {
+                '.': { devDependencies: { [dependency]: { specifier, version: locked } } },
+              },
+            }),
+          }),
+        });
+        expect(planProject(root).findings.some(({ severity }) => severity === 'block')).toBe(
+          blocks,
+        );
+      }
+    },
+  );
+
+  it.each(['devDependencies', 'peerDependencies'])(
+    'does not suggest the codemod when the new Cloudflare package is in %s too',
+    (field) => {
+      const root = project({
+        'package.json': JSON.stringify({
+          dependencies: { '@cloudflare/vitest-pool-workers': '^0.18.0' },
+          [field]: { '@cloudflare/vitest-plugin': '^1.6.1' },
+        }),
+      });
+      const blocker = planProject(root).findings.find(({ severity }) => severity === 'block');
+      expect(blocker?.message).toContain('remove the old package by hand');
+      expect(blocker?.message).not.toContain('npx @cloudflare/codemods');
     },
   );
 
@@ -503,7 +583,7 @@ test('async', () => { expect(Promise.resolve(1)).resolves.toBe(1); });`,
     expect(plan.changes.find(({ file }) => file.endsWith('example.test.ts'))?.after).toContain(
       'await expect(',
     );
-    expect(() => applyVitestV5Migration(plan)).toThrow();
+    expect(() => applyVitestV5Migration(plan)).toThrow(/Vitest/i);
   });
 });
 
@@ -723,6 +803,41 @@ describe('Vitest v5 config compatibility', () => {
       }
     },
   );
+
+  it('does not read files in gitignored directories', () => {
+    const input = `import { test } from 'vitest';\ntest.sequential('works', () => {});`;
+    const root = project({
+      '.gitignore': 'static/\n',
+      'unit.test.js': input,
+      'static/assets/bundle.test.js': input,
+    });
+    const plan = planProject(root);
+    expect(plan.inputs.has(path.join(root, 'unit.test.js'))).toBe(true);
+    expect(plan.inputs.has(path.join(root, 'static/assets/bundle.test.js'))).toBe(false);
+    applyVitestV5Migration(plan);
+    expect(fs.readFileSync(path.join(root, 'unit.test.js'), 'utf8')).toContain('concurrent: false');
+    expect(fs.readFileSync(path.join(root, 'static/assets/bundle.test.js'), 'utf8')).toBe(input);
+  });
+
+  it('reads every file in a gitignored workspace package', () => {
+    const root = project({
+      '.git': 'gitdir: external',
+      '.gitignore': 'packages/sandbox/\n',
+      'packages/sandbox/package.json': JSON.stringify({ devDependencies: { vitest: '^4.1.0' } }),
+      'packages/sandbox/src/runner.test.ts': `import { startTests } from '@vitest/runner';\nstartTests([]);`,
+    });
+    const plan = planVitestV5Migration({
+      rootDir: root,
+      packageManager: PackageManager.pnpm,
+      packages: [{ name: 'sandbox', path: 'packages/sandbox' }],
+    });
+    expect(plan.findings).toContainEqual(
+      expect.objectContaining({
+        severity: 'block',
+        file: path.join(root, 'packages/sandbox/src/runner.test.ts'),
+      }),
+    );
+  });
 
   it.each<{ projects: string; files: Record<string, string> }>([
     { projects: `[{ extends: true, test: {} }]`, files: {} },
@@ -1629,12 +1744,12 @@ describe('Vitest v5 source migration', () => {
       );
       expect(result.findings).toEqual([]);
       expect(source(result.content).content).toBe(result.content);
-      const calls: unknown[][] = [];
+      const calls: Array<Array<unknown>> = [];
       runInNewContext(result.content.replace(/^import[^;]+;/, ''), {
-        [api]: (...args: unknown[]) => calls.push(args),
+        [api]: (...args: Array<unknown>) => calls.push(args),
       });
       expect(calls[0]).toHaveLength(3);
-      expect(calls[0][1]).toEqual({ concurrent: false, timeout: 15000 });
+      expect(calls[0][1]).toEqual({ concurrent: false, timeout: 15_000 });
     }
   });
 
@@ -2763,6 +2878,21 @@ export default defineConfig(CONFIG);`,
     },
   );
 
+  it('keeps an ambiguous runner version unresolved when only a PnP loader can identify it', () => {
+    const rootDir = project({
+      'package.json': JSON.stringify({ devDependencies: { vitest: '4.1.11 || 5.0.0' } }),
+      '.yarnrc.yml': 'nodeLinker: pnp\n',
+      '.yarn/cache/vitest/package.json': JSON.stringify({ name: 'vitest', version: '4.1.11' }),
+      '.pnp.cjs':
+        "module.exports = { resolveToUnqualified: () => __dirname + '/.yarn/cache/vitest' };",
+    });
+    const plan = planVitestV5Migration({ rootDir, packageManager: PackageManager.yarn });
+    expect(plan.projects[0].sourceVersion).toBeUndefined();
+    expect(plan.findings).toContainEqual(
+      expect.objectContaining({ code: 'source-version', severity: 'block' }),
+    );
+  });
+
   it.each(['4.1.11', '5.0.0'])(
     'uses installed runner %s to disambiguate a cross-major range',
     (version) => {
@@ -3267,16 +3397,17 @@ export default defineConfig(CONFIG);`,
       '.git': 'gitdir: external',
       '.gitignore': '.vitest/\n',
       'packages/unit/package.json': JSON.stringify({ devDependencies: { vitest: '4.1.11' } }),
-      ...(nested ? { 'packages/unit/.git': 'gitdir: nested' } : {}),
+      ...(nested ? { 'packages/unit/.git': 'gitdir: nested' } : undefined),
     });
     const directory = path.join(root, 'packages/unit');
     const plan = planProject(directory);
     applyVitestV5Migration(plan);
     expect(finishVitestV5Migration(plan)).toEqual([]);
     expect(fs.existsSync(path.join(directory, '.gitignore'))).toBe(nested);
-    if (nested) {
-      expect(fs.readFileSync(path.join(directory, '.gitignore'), 'utf8')).toBe('.vitest/\n');
-    }
+    const ignored = nested
+      ? fs.readFileSync(path.join(directory, '.gitignore'), 'utf8')
+      : undefined;
+    expect(ignored).toBe(nested ? '.vitest/\n' : undefined);
   });
 
   it('preserves defaults in a config created by another migration step', () => {

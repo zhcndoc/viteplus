@@ -2,22 +2,22 @@
 
 ## `vp migrate --no-interactive`
 
-现有的 Vite+ pnpm 项目通过 catalog 声明了捆绑工具（oxlint/oxlint-tsgolint/oxfmt/tsdown）：
+Upgrade a project that declares bundled tools and the previous lint backend through the pnpm catalog.
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 更新为 Vite+ <version>
+◇ Updated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 依赖：
+• Dependencies:
     vite-plus  0.1.20 → <version>
     vite              → <version>
-• 已配置包管理器设置
+• Package manager settings configured
 ```
 
 ## `vpt print-file package.json`
 
-捆绑的工具已被移除（vite-plus 提供这些工具），因此不会残留无效的 catalog: 引用
+Check that the manifest has no dangling catalog references.
 
 ```
 {
@@ -38,7 +38,7 @@ VITE+ - Web 的统一工具链
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-相同的捆绑工具会从 catalog 中移除，从而保持 package.json 与 catalog 一致
+Check that the catalog entries are removed.
 
 ```
 packages:

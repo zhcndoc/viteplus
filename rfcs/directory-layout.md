@@ -2,12 +2,7 @@
 
 ## Status
 
-**Partially implemented.** [PR #2346](https://github.com/voidzero-dev/vite-plus/pull/2346)
-adds the split layout for fresh installs and centralizes directory resolution.
-It closes [issue #827](https://github.com/voidzero-dev/vite-plus/issues/827).
-[Issue #2371](https://github.com/voidzero-dev/vite-plus/issues/2371) tracks
-full `VP_HOME` cleanup. [Issue #2372](https://github.com/voidzero-dev/vite-plus/issues/2372)
-tracks automatic migration of existing files.
+[PR #2346](https://github.com/voidzero-dev/vite-plus/pull/2346) 为全新安装增加了分离式布局，并集中处理目录解析。它关闭了 [issue #827](https://github.com/voidzero-dev/vite-plus/issues/827)。[Issue #2371](https://github.com/voidzero-dev/vite-plus/issues/2371) 跟踪剩余的 `VP_HOME` 清理工作。现有安装在升级时保留原有布局。
 
 ## Background
 
@@ -64,9 +59,7 @@ platform conventions:
 
 ## Non-Goals (this phase)
 
-1. This phase does not move an existing `~/.vite-plus` tree to the split roots.
-   [Issue #2372](https://github.com/voidzero-dev/vite-plus/issues/2372) tracks
-   this work. See [Follow-up: layout migrate](#follow-up-layout-migrate-on-vp-upgrade).
+1. 已有 `~/.vite-plus/current` 的现有安装保留单根目录布局。请参阅[原迁移提案](#historical-proposal-for-migration-on-vp-upgrade)。
 2. This phase does not remove `VP_HOME` from the resolution chain.
    [Issue #2371](https://github.com/voidzero-dev/vite-plus/issues/2371) tracks
    cleanup of code that sets this variable.
@@ -84,7 +77,7 @@ platform conventions:
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bin`    | Executables and shims; ownership follows the resolved mapping (`<BIN>/vp`, `<BIN>/node`, …)                                                          |
 | `data`   | CLI versions, managed runtimes, package managers (`<DATA>/current`, `<DATA>/js_runtime`, `<DATA>/package_manager`, `<DATA>/packages`, `<DATA>/bins`) |
-| `cache`  | Disposable caches (`resolve_cache.json`, `.upgrade-check.json`, create-org tarballs)                                                                 |
+| `cache` | 可随时丢弃的缓存（`resolve_cache.json`、`upgrade-check.json`、`npm-launcher/`、create-org tarball） |
 | `config` | User configuration (`<CONFIG>/env*`, `<CONFIG>/config.json`)                                                                                         |
 | `state`  | State files (session version, external-install setup receipts under `<STATE>/self-setup`)                                                            |
 
@@ -571,7 +564,7 @@ group to its child because the trampoline must preserve its recorded layout.
 
 | Install state                                       | Behavior                                                                                                |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Existing `~/.vite-plus`                             | Vite+ keeps the paths until the migration follow-up.                                                    |
+| 已有 `~/.vite-plus/current` 链接 | Vite+ 在升级和重新安装时保留单根目录布局。 |
 | Custom `VP_HOME`                                    | Vite+ continues to use this value as a full-root pin.                                                   |
 | Fresh install                                       | Vite+ uses the split layout and adds its bin directory to `PATH`.                                       |
 | Pre-split version (pinned, or `latest` until 0.3.0) | Vite+ uses monolithic `~/.vite-plus`. The installer detects this requirement through the payload probe. |
@@ -603,13 +596,11 @@ snapshot tests use it frequently. This behavior conflicts with the split layout.
 - Do not require a permanent `VP_HOME=~/.vite-plus` value for normal snapshot
   tests.
 
-## Follow-up: layout migrate on `vp upgrade`
+<a id="historical-proposal-for-migration-on-vp-upgrade"></a>
 
-**Issue:** [#2372](https://github.com/voidzero-dev/vite-plus/issues/2372)
+## 关于在 `vp upgrade` 时迁移的历史提案
 
-After the split layout ships, stop keeping the default monolithic layout. During
-`vp upgrade`, move a default monolithic install to the split roots. Do the same
-during a reinstall when applicable. Then remove `~/.vite-plus`.
+[Issue #2372](https://github.com/voidzero-dev/vite-plus/issues/2372) 已按**不计划实施**关闭。以下提案描述了原先的迁移设计。升级或重新安装带有 `~/.vite-plus/current` 链接的现有默认安装时会保留单根目录布局。
 
 ### Mapping (Unix defaults; Windows analogous)
 
@@ -687,7 +678,7 @@ full-root pin.
 
 - Issue: [#827](https://github.com/voidzero-dev/vite-plus/issues/827)
 - Implementation PR: [#2346](https://github.com/voidzero-dev/vite-plus/pull/2346)
-- Follow-ups: [#2371](https://github.com/voidzero-dev/vite-plus/issues/2371), [#2372](https://github.com/voidzero-dev/vite-plus/issues/2372)
+- 相关 issue：[#2371](https://github.com/voidzero-dev/vite-plus/issues/2371)、[#2372](https://github.com/voidzero-dev/vite-plus/issues/2372)
 - Code: `crates/vp_shared/src/dirs.rs`, `crates/vp_shared/src/dirs/resolution.rs`
 - Installers: `packages/cli/install.sh`, `packages/cli/install.ps1`, `packages/tools/src/install-global-cli.ts`
 - Related RFCs: [upgrade-command](./upgrade-command.md), [implode-command](./implode-command.md), [env-command](./env-command.md), [js-runtime](./js-runtime.md)

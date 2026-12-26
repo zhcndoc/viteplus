@@ -21,7 +21,7 @@ vp dlx --silent create-vite my-app
 
 ## 兼容性
 
-- **npm：** `npm exec --yes`。
+- **npm：** `npm exec --yes`。npm 6 没有 `npm exec`，因此 Vite+ 会运行它的 `npx`。
 - **pnpm：** `pnpm dlx`。
 - **经典版 Yarn：** 回退到 `npx --yes`。
 - **现代版 Yarn：** `yarn dlx`。

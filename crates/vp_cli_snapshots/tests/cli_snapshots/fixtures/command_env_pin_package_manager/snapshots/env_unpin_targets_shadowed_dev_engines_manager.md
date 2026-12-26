@@ -24,7 +24,6 @@ VITE+ - The Unified Toolchain for the Web
 {
   "name": "command-env-pin-package-manager",
   "private": true,
-  "packageManager": "pnpm@10.18.0",
-  "devEngines": {}
+  "packageManager": "pnpm@10.18.0"
 }
 ```

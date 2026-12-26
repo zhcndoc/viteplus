@@ -2,7 +2,7 @@
 
 ## `vp migrate --no-interactive`
 
-独立的 oxlint 依赖将被移除，因此 JS plugin 的 authoring imports 必须迁移到 vite-plus
+the JS plugin's authoring imports move to vite-plus
 
 ```
 VITE+ - The Unified Toolchain for the Web
@@ -14,7 +14,7 @@ VITE+ - The Unified Toolchain for the Web
 
 ## `vpt print-file package.json`
 
-oxlint 和 @oxlint/plugins 都已从 devDependencies 中移除，且没有任何替代项。API 现在来自 vite-plus
+@oxlint/plugins is gone, because the API now comes from vite-plus. oxlint stays for the config import in lint/shared-config.ts
 
 ```
 {
@@ -24,6 +24,7 @@ oxlint 和 @oxlint/plugins 都已从 devDependencies 中移除，且没有任何
     "prepare": "vp config"
   },
   "devDependencies": {
+    "oxlint": "^1.0.0",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   }
@@ -32,7 +33,7 @@ oxlint 和 @oxlint/plugins 都已从 devDependencies 中移除，且没有任何
 
 ## `vpt print-file lint/no-foo.js`
 
-来自 'oxlint' 的旧版 `defineRule` -> 'vite-plus/lint/plugins'
+legacy `defineRule` from 'oxlint' -> 'vite-plus/lint/plugins'
 
 ```
 import { defineRule } from 'vite-plus/lint/plugins';
@@ -68,7 +69,7 @@ export default definePlugin({
 
 ## `vpt print-file lint/no-foo.test.ts`
 
-RuleTester 在上游的 'oxlint/plugins-dev' 中，且会以相同方式失效，因此它会映射到 'vite-plus/lint/plugins-dev'。plugin type import 遵循 runtime API
+RuleTester lives in 'oxlint/plugins-dev' upstream and breaks the same way, so it maps to 'vite-plus/lint/plugins-dev'. The plugin type import follows the runtime API
 
 ```
 import type { Context } from 'vite-plus/lint/plugins';
@@ -86,7 +87,7 @@ new RuleTester().run('no-foo', noFoo, {
 
 ## `vpt print-file lint/shared-config.ts`
 
-config surface 不会被重定向。vite-plus/lint/plugins 没有 defineConfig 或 OxlintOverride。已知的既有缺口，比此 PR 涉及的范围更广：`oxlint` 位于 REMOVE_PACKAGES 中，因此迁移会删除该依赖，而此 import 会保留。在 pnpm strict layout 下，该 import 随后将无法解析。这早于 plugin-API rewrite，因为 config-surface imports 从未被重写，而 `oxlint` 一直都会被移除。记录在此，以便修复会显示为 snapshot diff
+the config surface is NOT redirected. vite-plus/lint/plugins has no defineConfig or OxlintOverride, so this import still needs the oxlint devDependency
 
 ```
 import { defineConfig } from 'oxlint';
@@ -102,7 +103,7 @@ export default defineConfig({ overrides: [testOverride] });
 
 ## `vpt print-file vite.config.ts`
 
-jsPlugins entry 在 .oxlintrc.json merge 后仍然保留。它仍然指向 plugin file，而该文件现在已经被重写。已知的既有缺口，与 import rewrite 无关：merge 会丢弃 `local/no-foo`。sanitizeMigratedOxlintConfig 从 plugin 的 package name 推导其 rule namespace，而 relative-path plugin 没有 package name。它的 namespace 会在加载时改为来自 `meta.name`。记录在此，以便修复会显示为 snapshot diff
+the jsPlugins entry survives the .oxlintrc.json merge. It still points at the plugin file, which is now rewritten. The merge keeps `local/no-foo`, because the plugin file can provide it.
 
 ```
 import { defineConfig } from 'vite-plus';
@@ -121,7 +122,9 @@ export default defineConfig({
       }
     ],
     "rules": {
-      "vite-plus/prefer-vite-plus-imports": "error"
+      "local/no-foo": "error",
+      "vite-plus/prefer-vite-plus-imports": "error",
+      "vite-plus/vitest-matcher-types": "error"
     },
     "options": {
       "typeAware": true,

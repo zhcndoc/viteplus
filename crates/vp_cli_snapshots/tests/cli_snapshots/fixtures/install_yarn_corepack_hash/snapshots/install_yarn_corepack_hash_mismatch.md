@@ -1,20 +1,20 @@
 # install_yarn_corepack_hash_mismatch
 
-每个环境入口点都必须保留并验证相同的 Corepack 完整性后缀，同时避免在不同情况下重复执行开销高昂的缓存设置
+Every environment entry point must preserve and verify the same Corepack integrity suffix without repeating the expensive cache setup in separate cases.
 
-## `vpt rm -rf $VP_HOME/package_manager/yarn/4.17.1 $VP_HOME/package_manager/yarn/.verified-v1/4.17.1 $VP_HOME/package_manager/yarn/4.17.1.lock`
+## `vpt rm -rf $VP_HOME/package_manager/yarn/.cache-v1/4.17.1 $VP_HOME/package_manager/yarn/4.17.1.lock`
 
-确保 Corepack 固定的 Yarn 版本未被缓存
+Ensure the Corepack-pinned Yarn version is not cached
 
 
 ## `vp install`
 
-缓存经过验证的 Yarn CLI
+Cache the verified Yarn CLI
 
 
 ## `vp env install pm`
 
-显式环境安装接受经过验证的项目哈希
+The explicit environment install accepts the verified project hash
 
 ```
 VITE+ - The Unified Toolchain for the Web
@@ -25,14 +25,14 @@ Installed yarn <version>
 
 ## `vpt replace-file-content package.json b7ad4697 b7ad4698`
 
-将固定值更改为与缓存的 CLI 不匹配的哈希
+Change the pin to a hash that the cached CLI does not match
 
 
 ## `vp install`
 
-错误信息会指出哈希所覆盖的构件。vp 不会再次下载 CLI
+A different pin requires a fresh download and the error names the mismatched CLI
 
-**退出代码：** 1
+**Exit code:** 1
 
 ```
 VITE+ - The Unified Toolchain for the Web
@@ -43,9 +43,9 @@ The `packageManager` hash covers the extracted Yarn CLI (bin/yarn.js). Corepack 
 
 ## `vp env install pm`
 
-显式环境安装拒绝不匹配的项目哈希
+The explicit environment install rejects the mismatched project hash
 
-**退出代码：** 1
+**Exit code:** 1
 
 ```
 VITE+ - The Unified Toolchain for the Web
@@ -57,7 +57,7 @@ The `packageManager` hash covers the extracted Yarn CLI (bin/yarn.js). Corepack 
 
 ## `CI=true vp env use pm --no-install`
 
-会话覆盖会保留项目哈希以供首次使用
+The session override preserves the project hash for first use
 
 ```
 Using yarn <version> (resolved from packageManager)
@@ -65,9 +65,9 @@ Using yarn <version> (resolved from packageManager)
 
 ## `yarn --version`
 
-包管理器 shim 会强制使用 env use 保留的哈希
+The package-manager shim enforces the hash retained by env use
 
-**退出代码：** 1
+**Exit code:** 1
 
 ```
 vp: Failed to resolve package manager for 'yarn': Install error: Hash mismatch for yarn@4.17.1: expected sha512.ccbfabf7d7b6b32075088be9386fb9a2e00bb6887ef07fa56effabc890a56d53da1ccc4128d62db245fcbd3961b236d75335bdf7d5320ed6eafb7588b7ad4698, got sha512.ccbfabf7d7b6b32075088be9386fb9a2e00bb6887ef07fa56effabc890a56d53da1ccc4128d62db245fcbd3961b236d75335bdf7d5320ed6eafb7588b7ad4697

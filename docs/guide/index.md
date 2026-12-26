@@ -12,6 +12,8 @@ Vite+ 还提供了一个[全局 `vp` CLI](/guide/global-cli)，用于管理 Node
 
 <CopyPrompt />
 
+<a id="install-vp-globally"></a>
+
 ## 全局安装 `vp`
 
 以下命令会安装全局 `vp` CLI，用于管理 Node.js 和包管理器，并让 `vp` 在各个项目中可用。如果你只需要在单个项目中使用前端工具链，也可以改为安装[项目本地 CLI](/guide/local-cli#install)。

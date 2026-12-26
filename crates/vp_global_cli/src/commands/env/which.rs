@@ -8,8 +8,8 @@
 
 use std::process::ExitStatus;
 
-use chrono::Local;
 use console::style;
+use jiff::tz::TimeZone;
 use vp_pm_cli::{
     PackageManagerType, package_manager_bin_path, resolve_package_manager_install_dir,
     resolve_package_manager_version_for_cwd,
@@ -179,9 +179,7 @@ async fn execute_package_manager_tool(
         ),
     };
 
-    // The directory the shim selects for this pin (an unpinned manager uses the
-    // version-directory root); the existence check below reports whether it is
-    // actually present.
+    // Report only the install the shim selects for this workspace.
     let install_dir =
         resolve_package_manager_install_dir(expected_type, &version, expected_hash.as_deref())?;
     let bin_name = expected_type.bin_name_for_tool(tool);
@@ -223,22 +221,15 @@ async fn execute_core_tool(cwd: AbsolutePathBuf, tool: &str) -> Result<ExitStatu
     let resolution = resolve_version(&cwd).await?;
 
     // Get the tool path
-    let home_dir = vp_shared::EnvConfig::get()
-        .dirs
-        .data
-        .join("js_runtime")
-        .join("node")
-        .join(&resolution.version);
-
-    #[cfg(windows)]
+    let runtime =
+        vp_js_runtime::JsRuntime::managed(vp_js_runtime::JsRuntimeType::Node, &resolution.version);
     let tool_path = if tool == "node" {
-        home_dir.join("node.exe")
+        runtime.get_binary_path()
+    } else if cfg!(windows) {
+        runtime.get_bin_prefix().join(format!("{tool}.cmd"))
     } else {
-        home_dir.join(format!("{tool}.cmd"))
+        runtime.get_bin_prefix().join(tool)
     };
-
-    #[cfg(not(windows))]
-    let tool_path = home_dir.join("bin").join(tool);
 
     // Check if the tool exists
     if !tokio::fs::try_exists(&tool_path).await.unwrap_or(false) {
@@ -298,9 +289,7 @@ async fn execute_package_binary(
         return Ok(exit_status(1));
     }
 
-    // Format installation timestamp (date only)
-    let installed_local = metadata.installed_at.with_timezone(&Local);
-    let installed_str = installed_local.format("%Y-%m-%d").to_string();
+    let installed_date = TimeZone::system().to_datetime(metadata.installed_at).date();
 
     // Print binary path (first line, uncolored, pipe-friendly)
     vp_shared::output::print_stdout_line(format_args!("{}", binary_path.as_path().display()));
@@ -324,7 +313,7 @@ async fn execute_package_binary(
     vp_shared::output::print_stdout_line(format_args!(
         "  {:<LABEL_WIDTH$}  {}",
         style("Installed:").dim(),
-        style(&installed_str).dim()
+        style(installed_date).dim()
     ));
 
     Ok(ExitStatus::default())

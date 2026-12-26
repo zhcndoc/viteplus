@@ -1,6 +1,6 @@
 /// <reference types="node" />
 
-import * as childProcess from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import {
   copyFileSync,
   mkdirSync,
@@ -15,18 +15,17 @@ import { dirname, join, resolve } from 'node:path';
 
 import { expect, onTestFinished, test, vi } from 'vite-plus/test';
 
-vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, execFileSync: vi.fn(actual.execFileSync) };
-});
+import { readJsonObject as readJson, requireJsonObject } from '../../../scripts/json.ts';
+
+vi.mock('node:child_process', { spy: true });
 
 test.each([false, true])(
   'runs the upgrade pipeline and retains metadata (install fails: %s)',
   async (failInstall) => {
     const root = resolve(import.meta.dirname, '../../..');
-    const { root: tempDir, metaDir, corePath, pluginPath, parserPath } = createSyncFixture();
+    const { root: tempDir, metaDir, corePath, pluginPath, yukuPath } = createSyncFixture();
     onTestFinished(() => {
-      vi.mocked(childProcess.execFileSync).mockReset();
+      vi.mocked(execFileSync).mockReset();
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();
@@ -37,7 +36,7 @@ test.each([false, true])(
       'pnpm-workspace.yaml',
       'packages/tools/.upstream-versions.json',
       'packages/cli/src/utils/constants.ts',
-      'crates/vp_setup/src/install.rs',
+      'crates/vp_pm_cli/src/package_manager/bootstrap.rs',
       'packages/cli/generate-install-lockfile.ts',
       'crates/vp_pm_cli/tests/package_manager_pin_verification.rs',
       'packages/cli/install-legacy.sh',
@@ -51,7 +50,7 @@ test.each([false, true])(
     const packageJsonPath = join(tempDir, 'package.json');
     writeJson(packageJsonPath, { packageManager: 'pnpm@12.11.2' });
     const packageJsonBefore = readFileSync(packageJsonPath, 'utf8');
-    const installerPath = join(tempDir, 'crates/vp_setup/src/install.rs');
+    const installerPath = join(tempDir, 'crates/vp_pm_cli/src/package_manager/bootstrap.rs');
     const oldPnpmVersion = /const PINNED_PNPM_VERSION: &str = "([^"]+)";/.exec(
       readFileSync(installerPath, 'utf8'),
     )![1];
@@ -59,12 +58,21 @@ test.each([false, true])(
       readFileSync(installerPath, 'utf8'),
     )![1];
     const pnpmDigest = Buffer.alloc(64, 0xab);
+    const constantsPath = join(tempDir, 'packages/cli/src/utils/constants.ts');
+    const oldNativeDtsTypeScript = '7.0.0-beta';
+    writeFileSync(
+      constantsPath,
+      readFileSync(constantsPath, 'utf8').replace(
+        /(export const NATIVE_DTS_TYPESCRIPT_VERSION = ')[^']+(';)/,
+        `$1${oldNativeDtsTypeScript}$2`,
+      ),
+    );
     const workspacePath = join(tempDir, 'pnpm-workspace.yaml');
     writeFileSync(
       workspacePath,
       readFileSync(workspacePath, 'utf8')
-        .replace(/  lint-staged: .+/, '  lint-staged: ^16.2.6')
-        .replace(/^  oxc-(?:minify|transform): .+\n/gm, ''),
+        .replace(/ {2}lint-staged: .+/, '  lint-staged: ^16.2.6')
+        .replaceAll(/^ {2}oxc-(?:minify|transform): .+\n/gm, ''),
     );
 
     vi.spyOn(process, 'cwd').mockReturnValue(tempDir);
@@ -76,6 +84,7 @@ test.each([false, true])(
     const pinnedOxcNode = JSON.parse(
       readFileSync(join(tempDir, 'packages/tools/.upstream-versions.json'), 'utf8'),
     )['oxc-node'].hash;
+    const compareUrls: Array<string> = [];
     vi.stubGlobal('fetch', async (url: string) => {
       if (url === 'https://nodejs.org/dist/index.json') {
         return Response.json([
@@ -87,7 +96,7 @@ test.each([false, true])(
         ]);
       }
       if (url.startsWith('https://api.github.com/repos/oxc-project/oxc-node/compare/')) {
-        expect(url).toContain(`/compare/${pinnedOxcNode}...`);
+        compareUrls.push(url);
         return Response.json({ status: failInstall ? 'diverged' : 'ahead' });
       }
       if (url.startsWith('https://api.github.com/repos/')) {
@@ -108,6 +117,16 @@ test.each([false, true])(
           dist: { integrity: `sha512-${pnpmDigest.toString('base64')}` },
         });
       }
+      if (url === 'https://registry.npmjs.org/-/package/typescript/dist-tags') {
+        // Stable 7.0 predates native declaration emit. Standard peer matching
+        // rejects the patch-level RC for `~7.1.0-0`, as npm does.
+        return Response.json({
+          latest: '7.0.3',
+          rc: '7.1.1-rc',
+          beta: '7.1.0-beta',
+          next: '7.1.0-dev.20261201.1',
+        });
+      }
       if (url === 'https://registry.npmjs.org/@tsdown/css/latest') {
         return Response.json({ dependencies: { lightningcss: '^1.33.0' } });
       }
@@ -120,8 +139,11 @@ test.each([false, true])(
       if (url === 'https://registry.npmjs.org/@oxlint/plugins/latest') {
         throw new Error('@oxlint/plugins must use the selected oxlint version');
       }
-      if (url === 'https://registry.npmjs.org/oxlint-tsgolint/latest') {
-        return Response.json({ version: '7.0.2004' });
+      if (url === 'https://registry.npmjs.org/tsrs/next') {
+        throw new Error('tsrs must use the latest dist-tag');
+      }
+      if (url === 'https://registry.npmjs.org/tsrs/latest') {
+        return Response.json({ version: '7.1.0-beta.tsrs3' });
       }
       if (
         url === 'https://registry.npmjs.org/oxc-minify/latest' ||
@@ -134,46 +156,62 @@ test.each([false, true])(
       }
       throw new Error(`Unexpected request: ${url}`);
     });
-    const commands: string[][] = [];
-    vi.mocked(childProcess.execFileSync).mockImplementation((command, args) => {
+    const commands: Array<Array<string>> = [];
+    let yukuAtFinalInstall;
+    vi.mocked(execFileSync).mockImplementation((command, args) => {
       expect(command).toBe('pnpm');
-      commands.push(args as string[]);
+      if (!Array.isArray(args)) {
+        throw new Error('Expected pnpm command arguments');
+      }
+      commands.push([...args]);
       if (failInstall) {
         throw new Error('Installation failed');
       }
       if (args?.[0] === 'dedupe') {
         // The actual bundled plugin can change during dependency deduplication.
         writeJson(pluginPath, {
-          dependencies: { 'yuku-codegen': '^0.11.0', 'yuku-parser': '^0.11.0' },
+          dependencies: { yuku: '^0.29.0' },
+          peerDependencies: { typescript: '~7.0.0 || ~7.1.0-0' },
         });
-        writeJson(parserPath, { version: '0.11.2' });
+        writeJson(yukuPath, { version: '0.29.2' });
       }
       if (commands.length === 4) {
-        expect(readJson(corePath).dependencies['yuku-parser']).toBe('0.11.2');
+        yukuAtFinalInstall = requireJsonObject(readJson(corePath).dependencies, corePath).yuku;
       }
       return Buffer.from('');
     });
 
     vi.resetModules();
-    if (failInstall) {
-      await expect(import('../upgrade-deps.ts')).rejects.toThrow('Installation failed');
-      expect(commands).toEqual([['install', '--no-frozen-lockfile']]);
-      expect(readJson(corePath).dependencies['yuku-parser']).toBe('^0.9.3');
-    } else {
-      await import('../upgrade-deps.ts');
-      expect(commands).toEqual([
-        ['install', '--no-frozen-lockfile'],
-        ['tool', 'sync-remote'],
-        ['dedupe'],
-        ['install', '--no-frozen-lockfile'],
-      ]);
-    }
+    const failure = await import('../upgrade-deps.ts').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toEqual(failInstall ? new Error('Installation failed') : undefined);
+    expect(commands).toEqual(
+      failInstall
+        ? [['install', '--no-frozen-lockfile']]
+        : [
+            ['install', '--no-frozen-lockfile'],
+            ['tool', 'sync-remote'],
+            ['dedupe'],
+            ['install', '--no-frozen-lockfile'],
+          ],
+    );
+    expect(compareUrls).toEqual([expect.stringContaining(`/compare/${pinnedOxcNode}...`)]);
+    expect(yukuAtFinalInstall).toBe(failInstall ? undefined : '0.29.2');
+    expect(readJson(corePath)).toHaveProperty(
+      ['dependencies', 'yuku'],
+      failInstall ? '^0.27.0' : '0.29.2',
+    );
 
     expect(readFileSync(workspacePath, 'utf8')).toContain('\n  lint-staged: ^17.5.1\n');
     expect(readFileSync(workspacePath, 'utf8')).toContain("\n  '@oxlint/plugins': =1.88.0\n");
     expect(readFileSync(workspacePath, 'utf8')).toContain('\n  oxlint: =1.88.0\n');
-    expect(readFileSync(workspacePath, 'utf8')).toContain('\n  oxlint-tsgolint: =7.0.2004\n');
+    expect(readFileSync(workspacePath, 'utf8')).toContain('\n  tsrs: =7.1.0-beta.tsrs3\n');
     expect(readFileSync(nodeVersionPath, 'utf8')).toBe('24.10.2\n');
+    expect(readFileSync(constantsPath, 'utf8')).toContain(
+      `export const NATIVE_DTS_TYPESCRIPT_VERSION = '${failInstall ? oldNativeDtsTypeScript : '7.1.0-beta'}';`,
+    );
     expect(readFileSync(installerPath, 'utf8')).toContain(
       'const PINNED_PNPM_VERSION: &str = "10.40.2";',
     );
@@ -200,7 +238,7 @@ test.each([false, true])(
     expect(versions['lint-staged']).toEqual({ old: '16.2.6', new: '17.5.1' });
     expect(versions['@oxlint/plugins'].new).toBe('1.88.0');
     expect(versions['@oxlint/plugins'].new).toBe(versions.oxlint.new);
-    expect(versions['oxlint-tsgolint'].new).toBe('7.0.2004');
+    expect(versions.tsrs.new).toBe('7.1.0-beta.tsrs3');
     expect(versions).not.toHaveProperty('oxc-minify');
     expect(versions).not.toHaveProperty('oxc-transform');
     expect(versions['oxc-node']).toEqual(
@@ -208,9 +246,10 @@ test.each([false, true])(
         ? { old: pinnedOxcNode, new: pinnedOxcNode }
         : { old: pinnedOxcNode, new: 'a'.repeat(40), tag: 'v1.2.3' },
     );
-    if (!failInstall) {
-      expect(versions['yuku-parser']).toEqual({ old: '^0.9.3', new: '0.11.2' });
-    }
+    expect(versions.yuku).toEqual(failInstall ? undefined : { old: '^0.27.0', new: '0.29.2' });
+    expect(versions['typescript (native-preview migration)']).toEqual(
+      failInstall ? undefined : { old: oldNativeDtsTypeScript, new: '7.1.0-beta' },
+    );
     expect(readFileSync(join(metaDir, 'commit-message.txt'), 'utf8')).toContain(
       '- lint-staged: 16.2.6 -> 17.5.1',
     );
@@ -228,38 +267,30 @@ function writeJson(file: string, value: unknown) {
   writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 }
 
-function readJson(file: string) {
-  return JSON.parse(readFileSync(file, 'utf8'));
-}
-
 function createSyncFixture() {
   const root = mkdtempSync(join(tmpdir(), 'vite-plus-sync-bundled-deps-'));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const corePath = join(root, 'packages/core/package.json');
   const pluginPath = join(root, 'store/tsdown/node_modules/rolldown-plugin-dts/package.json');
-  const parserPath = join(dirname(pluginPath), 'node_modules/yuku-parser/package.json');
+  const yukuPath = join(dirname(pluginPath), 'node_modules/yuku/package.json');
   const vitePath = join(root, 'vite/packages/vite/package.json');
   const metaDir = join(root, 'meta');
   const versionsPath = join(metaDir, 'versions.json');
   writeJson(corePath, {
     version: '8.3.5001',
-    dependencies: { 'yuku-parser': '^0.9.3', postcss: '^8.5.6' },
-    optionalDependencies: { fsevents: '~2.3.3' },
+    dependencies: { yuku: '^0.27.0', postcss: '^8.5.6' },
+    optionalDependencies: { fsevents: '~2.3.3', 'napi-windows-process-start-time': '^0.1.0' },
     devDependencies: { 'rolldown-plugin-dts': '^0.28.0' },
     bundledVersions: { vite: '8.3.5' },
   });
   writeJson(join(root, 'store/tsdown/package.json'), { name: 'tsdown', version: '0.23.0' });
   writeJson(pluginPath, {
-    dependencies: {
-      'yuku-ast': '^0.10.1',
-      'yuku-codegen': '^0.10.1',
-      'yuku-parser': '~0.10.2',
-    },
+    dependencies: { yuku: '~0.28.0' },
   });
-  writeJson(parserPath, { version: '0.10.3' });
-  // Core's existing parser is not the version used by the bundled plugin.
-  writeJson(join(root, 'packages/core/node_modules/yuku-parser/package.json'), {
-    version: '0.9.3',
+  writeJson(yukuPath, { version: '0.28.1' });
+  // Core's existing Yuku dependency is not the version used by the bundled plugin.
+  writeJson(join(root, 'packages/core/node_modules/yuku/package.json'), {
+    version: '0.27.0',
   });
   // A pnpm-style symlink ensures resolution starts at the real tsdown package.
   mkdirSync(join(root, 'packages/core/node_modules'), { recursive: true });
@@ -269,16 +300,20 @@ function createSyncFixture() {
     'junction',
   );
   writeJson(join(root, 'packages/core/node_modules/rolldown-plugin-dts/package.json'), {
-    dependencies: { 'yuku-codegen': '^0.8.1', 'yuku-parser': '^0.8.1' },
+    dependencies: { yuku: '^0.26.1' },
   });
   writeJson(vitePath, {
     version: '8.3.5',
     dependencies: { postcss: '^8.5.28' },
-    optionalDependencies: { fsevents: '~2.4.0' },
+    optionalDependencies: { fsevents: '~2.4.0', 'napi-windows-process-start-time': '^0.1.1' },
   });
   writeJson(versionsPath, { oxlint: { old: '1.86.0', new: '1.87.0' } });
+  writeFileSync(
+    join(root, 'pnpm-workspace.yaml'),
+    "catalog:\n  '@oxc-project/runtime': =0.161.0\n  '@oxc-project/types': =0.161.0\n",
+  );
   const run = () =>
-    childProcess.execFileSync(
+    execFileSync(
       process.execPath,
       [resolve(import.meta.dirname, '../upgrade-deps.ts'), '--sync-bundled-deps'],
       {
@@ -288,43 +323,44 @@ function createSyncFixture() {
         stdio: 'pipe',
       },
     );
-  return { root, corePath, pluginPath, parserPath, vitePath, metaDir, versionsPath, run };
+  return { root, corePath, pluginPath, yukuPath, vitePath, metaDir, versionsPath, run };
 }
 
-test('pins the bundled parser, syncs Vite ranges, and preserves upgrade metadata', () => {
+test('pins Yuku, syncs Vite ranges, and preserves upgrade metadata', () => {
   const fixture = createSyncFixture();
   const { corePath, versionsPath, metaDir, run } = fixture;
   run();
   expect(readJson(corePath)).toEqual({
     // The bundled Vite did not change, so the release counter stays.
     version: '8.3.5001',
-    dependencies: { 'yuku-parser': '0.10.3', postcss: '^8.5.28' },
-    optionalDependencies: { fsevents: '~2.4.0' },
+    dependencies: { yuku: '0.28.1', postcss: '^8.5.28' },
+    optionalDependencies: { fsevents: '~2.4.0', 'napi-windows-process-start-time': '^0.1.1' },
     devDependencies: { 'rolldown-plugin-dts': '^0.28.0' },
     bundledVersions: { vite: '8.3.5' },
   });
   expect(readJson(versionsPath)).toEqual({
     oxlint: { old: '1.86.0', new: '1.87.0' },
-    'yuku-parser': { old: '^0.9.3', new: '0.10.3' },
+    '@oxc-project/runtime': { old: '0.161.0', new: '0.161.0' },
+    '@oxc-project/types': { old: '0.161.0', new: '0.161.0' },
+    yuku: { old: '^0.27.0', new: '0.28.1' },
     postcss: { old: '^8.5.6', new: '^8.5.28' },
     fsevents: { old: '~2.3.3', new: '~2.4.0' },
+    'napi-windows-process-start-time': { old: '^0.1.0', new: '^0.1.1' },
   });
   expect(readFileSync(join(metaDir, 'pr-body.md'), 'utf8')).toContain(
-    '| `yuku-parser` | `^0.9.3` | `0.10.3` |',
+    '| `yuku` | `^0.27.0` | `0.28.1` |',
   );
 
   // A second pass after lockfile deduplication must retain the original ranges.
   writeJson(fixture.pluginPath, {
-    dependencies: { 'yuku-codegen': '^0.11.0', 'yuku-parser': '^0.11.0' },
+    dependencies: { yuku: '^0.29.0' },
   });
-  writeJson(fixture.parserPath, { version: '0.11.2' });
+  writeJson(fixture.yukuPath, { version: '0.29.2' });
   run();
-  expect(readJson(corePath).dependencies).not.toHaveProperty('yuku-ast');
-  expect(readJson(corePath).dependencies).not.toHaveProperty('yuku-codegen');
-  expect(readJson(corePath).dependencies['yuku-parser']).toBe('0.11.2');
-  expect(readJson(versionsPath)['yuku-parser']).toEqual({ old: '^0.9.3', new: '0.11.2' });
+  expect(readJson(corePath)).toHaveProperty(['dependencies', 'yuku'], '0.29.2');
+  expect(readJson(versionsPath).yuku).toEqual({ old: '^0.27.0', new: '0.29.2' });
   expect(readFileSync(join(metaDir, 'commit-message.txt'), 'utf8')).toContain(
-    '- yuku-parser: ^0.9.3 -> 0.11.2',
+    '- yuku: ^0.27.0 -> 0.29.2',
   );
   const before = readFileSync(corePath, 'utf8');
   run();
@@ -372,20 +408,20 @@ test('fails without writing core when the Vite source has no version', () => {
   expect(readFileSync(fixture.corePath, 'utf8')).toBe(before);
 });
 
-test('updates the parser pin when its installed version changes within the same range', () => {
-  const { corePath, parserPath, versionsPath, run } = createSyncFixture();
+test('updates the Yuku pin when its installed version changes within the same range', () => {
+  const { corePath, yukuPath, versionsPath, run } = createSyncFixture();
   run();
-  writeJson(parserPath, { version: '0.10.4' });
+  writeJson(yukuPath, { version: '0.28.2' });
   run();
-  expect(readJson(corePath).dependencies['yuku-parser']).toBe('0.10.4');
-  expect(readJson(versionsPath)['yuku-parser']).toEqual({ old: '^0.9.3', new: '0.10.4' });
+  expect(readJson(corePath)).toHaveProperty(['dependencies', 'yuku'], '0.28.2');
+  expect(readJson(versionsPath).yuku).toEqual({ old: '^0.27.0', new: '0.28.2' });
 });
 
 test.each([undefined, '', ' '])(
-  'fails without writing core for an invalid parser version: %s',
+  'fails without writing core for an invalid Yuku version: %s',
   (version) => {
-    const { corePath, parserPath, versionsPath, run } = createSyncFixture();
-    writeJson(parserPath, { version });
+    const { corePath, yukuPath, versionsPath, run } = createSyncFixture();
+    writeJson(yukuPath, { version });
     const before = readFileSync(corePath, 'utf8');
     expect(run).toThrow('Missing version');
     expect(readFileSync(corePath, 'utf8')).toBe(before);
@@ -396,13 +432,15 @@ test.each([undefined, '', ' '])(
 );
 
 test.each([
-  { source: 'pluginPath', field: 'dependencies', name: 'yuku-parser' },
+  { source: 'pluginPath', field: 'dependencies', name: 'yuku' },
   { source: 'vitePath', field: 'dependencies', name: 'postcss' },
   { source: 'vitePath', field: 'optionalDependencies', name: 'fsevents' },
+  { source: 'vitePath', field: 'optionalDependencies', name: 'napi-windows-process-start-time' },
 ] as const)('fails without writing core when upstream removes $name', ({ source, field, name }) => {
   const fixture = createSyncFixture();
   const pkg = readJson(fixture[source]);
-  delete pkg[field][name];
+  const dependencies = requireJsonObject(pkg[field], field);
+  delete dependencies[name];
   writeJson(fixture[source], pkg);
   const before = readFileSync(fixture.corePath, 'utf8');
   expect(fixture.run).toThrow("review core's externals");

@@ -1,9 +1,8 @@
-import type { CANCEL_SYMBOL } from '@clack/core';
 import { MultiSelectPrompt } from '@clack/core';
 import color from 'picocolors';
 
+import type { CommonOptions } from './common.js';
 import {
-  type CommonOptions,
   getGuide,
   formatInstructionFooter,
   MULTISELECT_INSTRUCTIONS,
@@ -19,12 +18,14 @@ import {
   S_POINTER_INACTIVE,
 } from './common.js';
 import { limitOptions } from './limit-options.js';
+import { promptMilestone } from './milestone.js';
+import { runPrompt } from './prompt-result.js';
 import type { Option } from './select.js';
 
 export interface MultiSelectOptions<Value> extends CommonOptions {
   message: string;
-  options: Option<Value>[];
-  initialValues?: Value[];
+  options: Array<Option<Value>>;
+  initialValues?: Array<Value>;
   maxItems?: number;
   required?: boolean;
   cursorAt?: Value;
@@ -114,7 +115,7 @@ export const multiselect = <Value>(opts: MultiSelectOptions<Value>) => {
   };
   const required = opts.required ?? true;
 
-  return new MultiSelectPrompt({
+  const prompt = new MultiSelectPrompt({
     options: opts.options,
     signal: opts.signal,
     input: opts.input,
@@ -123,7 +124,7 @@ export const multiselect = <Value>(opts: MultiSelectOptions<Value>) => {
     initialValues: opts.initialValues,
     required,
     cursorAt: opts.cursorAt,
-    validate(selected: Value[] | undefined) {
+    validate(selected: Array<Value> | undefined) {
       if (required && (selected === undefined || selected.length === 0)) {
         return 'Please select at least one option.';
       }
@@ -163,21 +164,24 @@ export const multiselect = <Value>(opts: MultiSelectOptions<Value>) => {
               .join(color.dim(', ')) || color.dim('none');
           const submitPrefix = hasGuide ? `${color.gray(S_BAR)} ` : nestedPrefix;
           const wrappedSubmitText = wrapTextWithPrefix(opts.output, submitText, submitPrefix);
-          return `${title}${wrappedSubmitText}\n`;
+          return `${title}${wrappedSubmitText}\n${promptMilestone('multiselect', opts.testId, 'submit')}`;
         }
         case 'cancel': {
           const label = this.options
             .filter(({ value: optionValue }) => value.includes(optionValue))
             .map((option) => opt(option, 'cancelled'))
             .join(color.dim(', '));
+          const cancelled = promptMilestone('multiselect', opts.testId, 'cancel');
           if (label.trim() === '') {
-            return hasGuide ? `${title}${color.gray(S_BAR)}\n` : `${title.trimEnd()}\n`;
+            return hasGuide
+              ? `${title}${color.gray(S_BAR)}\n${cancelled}`
+              : `${title.trimEnd()}\n${cancelled}`;
           }
           const cancelPrefix = hasGuide ? `${color.gray(S_BAR)} ` : nestedPrefix;
           const wrappedLabel = wrapTextWithPrefix(opts.output, label, cancelPrefix);
           return hasGuide
-            ? `${title}${wrappedLabel}\n${color.gray(S_BAR)}\n`
-            : `${title}${wrappedLabel}\n`;
+            ? `${title}${wrappedLabel}\n${color.gray(S_BAR)}\n${cancelled}`
+            : `${title}${wrappedLabel}\n${cancelled}`;
         }
         case 'error': {
           const prefix = hasGuide ? `${color.yellow(S_BAR)} ` : nestedPrefix;
@@ -212,9 +216,12 @@ export const multiselect = <Value>(opts: MultiSelectOptions<Value>) => {
             columnPadding: 2,
             rowPadding: titleLineCount + footerLineCount,
             style: styleOption,
-          }).join(`\n${prefix}`)}\n${hint}${hasGuide ? `\n${color.blue(S_BAR_END)}` : ''}\n`;
+          }).join(
+            `\n${prefix}`,
+          )}\n${hint}${hasGuide ? `\n${color.blue(S_BAR_END)}` : ''}\n${promptMilestone('multiselect', opts.testId, `${this.cursor}:${value.length}`)}`;
         }
       }
     },
-  }).prompt() as Promise<Value[] | typeof CANCEL_SYMBOL>;
+  });
+  return runPrompt<Array<Value>>(prompt);
 };

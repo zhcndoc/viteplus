@@ -96,7 +96,7 @@ vpx -s create-vue my-app
    - 使用 `BinConfig` 以 O(1) 查询哪个包提供该二进制文件
    - 使用安装时所用的 Node.js 版本执行
 3. **检查系统 PATH**（排除 vite-plus bin 目录）
-   - 过滤掉 `~/.vite-plus/bin/`，以避免找到 vite-plus 的 shim
+   - 过滤掉 `<BIN>/`，避免找到 vite-plus 的 shim
    - 在不下载的情况下查找 `git`、`cargo` 等命令
 4. **通过 `vp dlx` 的行为回退到远程下载**（通过检测到的包管理器进行远程下载）
 
@@ -124,15 +124,9 @@ vpx -s create-vue my-app
 
 ## 二进制实现
 
-### 符号链接方案
+### 启动器
 
-`vpx` 作为指向 `vp` 的符号链接分发，并通过 `argv[0]` 检测：
-
-```
-~/.vite-plus/bin/vpx → ~/.vite-plus/bin/vp   (symlink)
-```
-
-这遵循了 `node`、`npm` 和 `npx` shim 已经使用的相同模式。
+启动器位于 [`<BIN>`](./directory-layout.md#category-mapping)。Unix 使用指向 `vp` 的符号链接，并通过 `argv[0]` 识别 `vpx`。
 
 ### 检测
 
@@ -159,24 +153,15 @@ if tool == "vpx" {
 
 ### 设置
 
-`vp env setup` 命令会在现有 shim 旁创建 `vpx` 符号链接/包装器：
-
-```
-~/.vite-plus/bin/
-├── vp          → ../current/bin/vp
-├── vpx         → vp                   ← 新增
-├── node        → vp
-├── npm         → vp
-└── npx         → vp
-```
+`vp env setup` 在 `<BIN>` 中与 `vp` 并排创建 `vpx` 启动器。
 
 ## 与 npx 的比较
 
 | 行为                | `npx`                                      | `vpx`                                              |
-| ------------------- | ------------------------------------------ | -------------------------------------------------- |
+| ------------------- | ------------------------------------------ | ------------------------------------------- |
 | 本地查找            | 向上查找 `node_modules/.bin`                | 向上查找 `node_modules/.bin`                        |
 | 全局查找            | 检查 npm 全局安装                           | 检查 vp 全局包（`vp install -g`）                   |
-| PATH 查找           | 检查系统 PATH                              | 检查系统 PATH（不包括 `~/.vite-plus/bin/`）         |
+| PATH 查找 | 检查系统 PATH | 检查系统 PATH（排除 `<BIN>/`） |
 | 远程回退            | 下载到 npm 缓存                             | 委托给 `vp dlx`（使用检测到的包管理器）             |
 | 确认提示            | 安装未知包前提示用户                        | 自动确认（类似带 `--yes` 的 `vp dlx`）              |
 | `--package` 标志    | 指定额外包                                 | 相同                                               |
@@ -427,7 +412,7 @@ $ vpx non-existent-package-xyz
 
 2. **全局包是可信的**：通过 `vp install -g` 全局安装的包是用户明确安装的，因此执行它们是安全的。
 
-3. **PATH 查找会排除 vite-plus shim**：PATH 搜索会过滤掉 `~/.vite-plus/bin/`，以防止 `vpx` 找到它自己或其他受管理的 shim。
+3. **PATH 查找会排除 vite-plus 的 shim**：搜索 PATH 时会过滤掉 `<BIN>/`，以防 `vpx` 找到自身或其他托管的 shim。
 
 4. **远程时自动确认**：在回退到远程下载时，`vpx` 会自动确认（类似 `vp dlx`）。这意味着未知包会在不提示的情况下被下载——这与 `vp dlx` 的行为一致。
 

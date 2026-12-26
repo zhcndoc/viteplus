@@ -12,27 +12,9 @@ Vite+ 通过 bash 安装脚本（`curl -fsSL https://vite.plus | bash`）作为�
 
 ### 当前安装结构
 
-```
-~/.vite-plus/
-├── bin/
-│   ├── vp → ../current/bin/vp       # 稳定的符号链接（在 PATH 中）
-│   ├── node → ../current/bin/node   # Shim 符号链接
-│   ├── npm → ../current/bin/npm
-│   └── npx → ../current/bin/npx
-├── current → 0.1.0/                 # 指向活动版本的符号链接
-├── 0.1.0/                           # 版本目录
-│   ├── bin/vp                       # 实际二进制文件
-│   ├── bin/vp-install-lock.yaml     # 发布时附带的安装锁文件
-│   ├── package.json                 # 包含精确 vite-plus 依赖的 wrapper
-│   ├── pnpm-lock.yaml               # 从发布时附带的锁文件恢复
-│   └── node_modules/
-├── 0.0.9/                           # 上一个版本（保留用于回滚）
-├── env                              # POSIX shell 环境（由 shell 配置加载）
-├── env.fish                         # Fish shell 环境
-└── env.ps1                          # PowerShell 环境
-```
+对于由 Vite+ 管理的安装，Unix 上的 `<BIN>/vp` 和 Windows 上的 `<BIN>/vp.exe` 跳板程序会通过 `<DATA>/current` 解析当前生效的二进制文件。升级会将此符号链接（Unix）或联接点（Windows）切换到 `<DATA>` 下的新版本目录。升级前后启动器都保留在 `PATH` 中。
 
-关键不变式：`~/.vite-plus/bin/vp` 是指向 `../current/bin/vp` 的符号链接（Unix），或者是转发到 `current\bin\vp.exe` 的 trampoline `.exe`（Windows），而 `current` 是一个符号链接（Unix）或 junction（Windows），指向活动版本目录。升级时只需切换 `current` 链接——在 Unix 上是原子的，在 Windows 上也几乎是瞬时完成的。
+有关根目录，请参阅[目录布局](./directory-layout.md#category-mapping)。有关每个版本的内容，请参阅[全局安装目录](./merge-global-and-local-cli.md#global-install-directory)。
 
 ## 目标
 
@@ -305,41 +287,16 @@ Windows 上的关键差异：
 
 #### 步骤 7：正在运行的二进制考虑
 
-当前运行的 `vp` 进程**不是**正在被替换的二进制。流程如下：
-
-```
-# Unix
-~/.vite-plus/bin/vp  →  ../current/bin/vp  →  {old_version}/bin/vp
-
-# Windows
-~/.vite-plus/bin/vp.exe (trampoline)  →  current\bin\vp.exe  →  {old_version}\bin\vp.exe
-```
-
-在 `current` 链接切换之后，任何**新的** `vp` 调用都会使用新二进制。当前正在运行的进程会继续执行磁盘上旧版本的二进制文件：
-
-- **Unix**：旧二进制仍然有效，因为 Unix 不会在所有文件描述符关闭之前删除打开的文件
-- **Windows**：运行中的旧 `.exe` 文件会被锁定，但由于我们安装到的是**新版本目录**（而不是原地覆盖），因此不会发生冲突。旧版本目录会被保留（在“最近 5 个”清理策略中保留）
+正在运行的进程继续使用原始二进制文件。安装程序将新二进制文件写入单独的版本目录，因此即使 Windows 锁定了正在运行的可执行文件，也能启用新版本。之后的调用会跟随更新后的 `<DATA>/current` 链接。
 
 ### 回滚设计
 
-`--rollback` 标志会将 `current` 符号链接切换到之前活动的版本。
-
-为了跟踪上一个版本，可以：
-
-1. 在更新前读取 `current` 符号链接目标
-2. 更新后，将上一个版本写入 `~/.vite-plus/.previous-version`
-
-对于 `--rollback`：
-
-1. 读取 `~/.vite-plus/.previous-version`
-2. 验证该版本目录仍然存在
-3. 切换 `current` 符号链接使其指向该目录
-4. 更新 `.previous-version`，使其指向我们刚刚回滚离开的版本
+切换 `<DATA>/current` 之前，[安装程序](../crates/vp_setup/src/install.rs)会将当前生效的版本目录记录在 `<DATA>/.previous-version` 中。[`vp upgrade --rollback`](../crates/vp_global_cli/src/commands/upgrade/mod.rs) 读取该记录，验证目标目录，保存即将被替换的版本，并将 `current` 切换回记录的目录。
 
 ### 错误处理
 
 | 错误                           | 恢复方式                                                      |
-| ----------------------------- | ------------------------------------------------------------- |
+| ------------------------------- | ------------------------------------------------------------- |
 | 下载期间网络失败              | 清理未完成的临时文件，以有帮助的消息退出                      |
 | 完整性不匹配（SHA-512）       | 删除已下载文件，报告预期与实际哈希，中止                     |
 | tarball 损坏                  | 验证解压是否成功，若部分完成则清理版本目录                    |

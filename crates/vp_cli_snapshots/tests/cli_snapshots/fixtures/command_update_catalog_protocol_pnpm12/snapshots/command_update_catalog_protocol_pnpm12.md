@@ -15,6 +15,8 @@ VITE+ - The Unified Toolchain for the Web
 • Node <version>  pnpm <version>
 ✓ Dependencies installed in <duration>
 • 1 config update applied
+! Warnings:
+  - pnpm skipped build scripts for esbuild. Run `vp pm approve-builds` to approve or deny them.
 ```
 
 ## `vpt print-file pnpm-workspace.yaml`
@@ -22,6 +24,8 @@ VITE+ - The Unified Toolchain for the Web
 在 pnpm 12 上也会写入范围限定的覆盖键
 
 ```
+allowBuilds:
+  esbuild: set this to true or false
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@<version>
   vite-plus: <version>

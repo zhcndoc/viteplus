@@ -2,22 +2,22 @@
 
 ## `vp migrate --no-interactive`
 
-嵌套的 Vitest 覆盖配置由用户管理，暂无移除计划
+add the Vite alias to the nested override
 
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 更新为 Vite+ <version>
+◇ Updated . to Vite+ <version>
 • Node <version>  npm <version>
-• 依赖：
+• Dependencies:
     vite-plus  latest → <version>
     vite              → <version>
-• 包管理器设置已配置
+• Package manager settings configured
 ```
 
 ## `vpt print-file package.json`
 
-对象值 override 得以保留
+preserve the Rollup and Vitest runner overrides
 
 ```
 {
@@ -26,7 +26,10 @@ VITE+ - 面向 Web 的统一工具链
     "vite-plus": "<version>"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@<version>",
+    "vite": {
+      "rollup": "^4.0.0",
+      ".": "npm:@voidzero-dev/vite-plus-core@<version>"
+    },
     "vitest": {
       "@vitest/runner": "<version>"
     }
@@ -43,10 +46,10 @@ VITE+ - 面向 Web 的统一工具链
 
 ## `vp migrate --no-interactive`
 
-嵌套覆盖不应导致迁移永久处于待处理状态
+nested override must not make migration permanently pending
 
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-此项目已在使用 Vite+！祝编码愉快！
+This project is already using Vite+! Happy coding!
 ```

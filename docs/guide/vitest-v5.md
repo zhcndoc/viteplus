@@ -1,6 +1,6 @@
 # 升级至 Vitest 5
 
-Vite+ 捆绑了 Vitest `5.1.0`。CLI 和测试请使用 Node `^22.18.0 || ^24.11.0 || >=26.0.0`。
+Vite+ 内置 Vitest `5.1.2`。CLI 和测试请使用 Node `^22.18.0 || ^24.11.0 || >=26.0.0`。
 
 ## 迁移前
 
@@ -27,6 +27,8 @@ vp test
 
 Node 兼容性检查涵盖 `.node-version`、`.nvmrc`，以及 `package.json` 中的 `engines.node`、`devEngines.runtime` 和 `volta.node` 声明。CI 工作流、容器和其他文件中的 Node 版本不在这些检查范围内。
 
+<a id="preserve-existing-behavior"></a>
+
 ## 保留现有行为
 
 预览构建会链接到 PR 文档站点以查看 Vite+ 指南。正式版本使用 `viteplus.dev`。Vitest 上游文档链接保持不变。
@@ -51,6 +53,8 @@ test: {
 | [`browser.locators.exact: false`](https://vitest.dev/guide/migration/#locators-are-strict-by-default)                       | 更新定位器以进行完整且区分大小写的匹配，或在单个定位器上选择退出。                                                                      |
 | Glob 阈值 `perFile: true`（[说明](https://vitest.dev/guide/migration/#glob-coverage-thresholds-no-longer-inherit-perfile)）  | 若要按文件强制执行覆盖率要求，请保留此设置。移除后会将匹配文件作为一组进行检查。                                                          |
 | [`fakeTimers.toNotFake: ['Temporal']`](https://vitest.dev/guide/migration/#fake-timers-and-setsystemtime-now-mock-temporal) | 检查使用全局 Temporal polyfill 和 fake timer 的测试。若要使用模拟时间，只移除 `Temporal`，保留其他排除项。                                |
+
+只有能直接从配置读取你的选项时，迁移才会添加设置，以免覆盖你的原有设置。如果使用了 `mergeConfig`、能够设置 `test` 选项的展开语法或自定义包装函数，就不会添加这些设置。若 `coverage` 或 `thresholds` 是变量或包含展开语法，也不会为 glob 添加 `perFile`。并非所有这些情况都会产生审查项，因此迁移后请对照此表检查配置。
 
 新项目使用 v5 默认值。某些生成的兼容设置可能无需改动代码或只需少量局部修复即可移除。移除前请完成下方检查。这些选项在 v5 中仍受支持；如果移除需要大量测试改动，请暂时保留兼容设置。
 
@@ -124,9 +128,11 @@ test('parse', async ({ bench }) => {
 
 审查带有基准选项、导入或重新赋值的回调、回调参数或包装函数的调用。基线 `compare` 设置和 `--compare` 标志仍属于阻塞项。请设置每个基准的结果存储，并在测试中显式执行比较。替代方式请参阅 [Vitest 基准测试迁移指南](https://vitest.dev/guide/migration/#benchmarking-api-rewrite)和[基准测试指南](https://vitest.dev/guide/benchmarking)。若需比较多个工作负载并生成表格，请使用 `bench.compare()`。
 
+<a id="entry-points-and-packages"></a>
+
 ## 入口和软件包
 
-断言和受支持的运行器 API 请使用 `vite-plus/test`。覆盖率提供程序和 `@vitest/ui` 应与捆绑运行器保持完全相同的版本 `5.1.0`。如果项目使用 `@vitest/web-worker`，也请保持版本一致。
+使用 `vite-plus/test` 提供的断言和受支持的运行器 API。覆盖率提供程序和 `@vitest/ui` 的版本应与内置运行器完全一致，即 `5.1.2`。如果项目使用 `@vitest/web-worker`，也请保持版本一致。
 
 | v4 导入                                 | v5 导入或处理方式                                                            |
 | ---------------------------------------- | --------------------------------------------------------------------------- |
@@ -155,6 +161,28 @@ Vite+ 1.0 移除了 `vite-plus/test/browser-webdriverio` 导出。请使用 `@vi
 
 可选 peer 声明仍遵循 Vitest 的依赖元数据。它不会提供 Vite+ 导出，也不会同步提供程序的版本发布。
 
+## Cloudflare Workers 测试 {#cloudflare-workers-tests}
+
+`@cloudflare/vitest-pool-workers` 不支持 Vitest 5。Cloudflare 已将它重命名为 `@cloudflare/vitest-plugin`，从 `1.4.3` 起支持 Vite+ 中的 Vitest 版本。使用工厂函数调用 `vi.mock()` 的测试需要 `1.6.1`。
+
+如果 Vitest 4 项目的 `dependencies` 或 `devDependencies` 中仍有旧包，或已安装了较早版本的插件，`vp migrate` 就会停止。要替换旧包，请先确保工作树干净，在工作区根目录运行一次 Cloudflare 的 codemod，安装依赖，然后再次运行迁移：
+
+```bash
+npx @cloudflare/codemods vitest:pool-workers-to-vitest-plugin
+vp install
+vp migrate
+```
+
+codemod 不会重命名目录条目。如果版本来自目录，请在安装前将对应条目改为 `'@cloudflare/vitest-plugin': ^1.6.1`。
+
+如果同一个 `package.json` 同时列出两个包，codemod 就会失败。此时请将其余导入改为 `@cloudflare/vitest-plugin`，并手动移除旧包。
+
+要更新较旧的插件，请将其版本设为 `^1.6.1`，安装依赖并重新运行迁移。
+
+参见 Cloudflare 的[新包指南](https://developers.cloudflare.com/workers/testing/vitest-integration/migration-guides/migrate-to-vitest-plugin/)。对于使用 Vitest 4 之前版本的项目，另请参见[从 Vitest 3 迁移到 4](https://developers.cloudflare.com/workers/testing/vitest-integration/migration-guides/migrate-from-vitest-3-to-vitest-4/)。
+
+如果测试使用 MSW，还请阅读 [Cloudflare 更新日志中的 MSW 说明](https://github.com/cloudflare/workers-sdk/blob/main/packages/vitest-plugin/CHANGELOG.md#0220)。如果使用 MSW 2 的 `msw/node` 的测试仍然失败，请改为从 `msw/native` 导入 `setupServer`。
+
 ## 报告和截图
 
 如果改动只影响标题格式、报告输出、产物路径或依赖弃用，迁移不会修改或报告这些内容。它会保留常规 reporter 设置，也不会添加 `stdout: true`。已移除的基准测试 API 和标志仍需迁移，以确保命令可以运行。
@@ -174,31 +202,83 @@ HTML reporter 选项现在使用 `outputDir`，而不再使用表示文件路径
 
 将自定义的 `browser.screenshotDirectory` 移至 `browser.expect.toMatchScreenshot.screenshotDirectory`。移动或重新生成参考图像前请先审查；v4 可能会将它们保存到意料之外的位置。默认参考截图目录仍为 `__screenshots__`。
 
+<a id="resolve-migration-findings"></a>
+
 ## 处理迁移发现项
 
-每个 Vitest v5 的 `BLOCK` 或 `REVIEW` 项都包含 `Docs` 链接。请根据链接查看相关 API 变更或迁移规则。阻塞项会停止依赖更新；审查项需要你检查结果，但不会阻止安全的自动改动。
+Vitest v5 的每个 `BLOCK` 或 `REVIEW` 项都包含一个 `Docs` 链接。请通过链接查看相应的 API 变更或迁移规则。如果无法访问 `vitest.dev` 或 `viteplus.dev`（例如离线或沙箱中的编程代理），请改为阅读随包提供的本地指南 `node_modules/vite-plus/docs/guide/vitest-v5.md`。如果本地文件存在，`vp migrate` 还会在检查报告末尾打印一行 `Local guide (works offline):`。阻塞项会中止依赖更新，审查项需要你检查结果，但不会阻止安全的编辑。迁移以 `0` 退出表示已应用更改，**不代表**已解决审查项。
 
 对于动态配置或共享文件，请在编辑前确定 Vitest 项目实际生效的设置。解析配置函数、展开属性和外部继承关系，或手动进行兼容性改动。在混合运行器项目中，确认未导入的全局变量属于哪个运行器。
 
 对于解析器失败或改动重叠，请保留原文件并手动应用文档说明的变更。解决问题后重新运行 `vp migrate`。即使命令成功退出，也可能仍有审查项；请保留报告，直到完成手动改动。
 
+<a id="review-checklist"></a>
+
 ## 审查清单
 
 根据迁移报告中的文件位置审查这些改动。除 Node 测试外，也请运行浏览器和覆盖率测试套件。
 
-对于 jest-dom 匹配器类型，请在 `compilerOptions.types` 中加载 `@testing-library/jest-dom/vitest`，或从 `tsconfig.json` 包含的 TypeScript 设置文件中导入它。根入口 `@testing-library/jest-dom` 的类型会扩展 Jest。被 `allowJs: false` 排除的 JavaScript 设置文件不会为类型检查加载 Vitest 扩展。更改共享 Jest/Vitest 配置中的类型入口前请先审查。
+要在运行时注册 jest-dom 匹配器，请在 `test.setupFiles` 列出的文件或每个使用它们的测试文件中添加 `import '@testing-library/jest-dom/vitest'`。根入口 `@testing-library/jest-dom` 面向 Jest。对于类型检查，请将 TypeScript 初始化文件包含在 `tsconfig.json` 中。如果 TypeScript 排除了初始化文件（例如设置了 `allowJs: false` 的 JavaScript 文件），请将 `@testing-library/jest-dom/vitest` 添加到 `compilerOptions.types`。这只会加载声明。更改共享 Jest/Vitest 配置中的类型条目之前，请先审查这些配置。
 
-使用 `vitest@5.0.1` 时，如果先加载浏览器声明，TypeScript 也可能会拒绝有效的 Node jest-dom 断言，例如 `toHaveTextContent(/pattern/)` 和 `toHaveStyle()` 中的 CSS 自定义属性。我们在上游导入和 Vite+ 导入中都复现了此冲突。`@testing-library/jest-dom@6.9.1` 和 `7.0.1` 都会出现此问题。请检查每个测试 `tsconfig.json` 加载的声明；仅添加 jest-dom 类型入口可能无法解决冲突。在 Node 和浏览器匹配器类型分别通过检查前，请让受影响项目继续使用基于 v4 的版本。
+如果在 `skipLibCheck: false` 下将 `@testing-library/jest-dom` `< 8.0.0` 与 Vitest `5.1.x` 一起加载，TypeScript 也会报告 `TS2428`（“`Assertion` 的所有声明都必须有相同的类型参数”）。这是因为 jest-dom `6.x` 和 `7.x` 声明的是 `interface Assertion<T = any>`，而 Vitest 5 声明的是 `interface Assertion<R extends void | Promise<void> = void, T = unknown>`。此问题既会出现在仅使用 Node 的项目中（通过 `compilerOptions.types` 或 `.ts` 初始化文件中的 `@testing-library/jest-dom/vitest` 引入），也会出现在 `node_modules/vitest` 和 `node_modules/@vitest/browser` 的 `.d.ts` 文件内，因此仅调整导入顺序无法解决。
+
+所有 jest-dom 版本（包括 `8.0.0`）还会与 `@vitest/browser` 冲突，因为后者在 `Assertion` 上声明了自己的 jest-dom 匹配器。`toContainElement`、`toHaveClass`、`toHaveDisplayValue`、`toHaveStyle` 和 `toHaveTextContent` 的签名均有差异。即使项目没有浏览器测试，对从 `vite-plus` 导入 `defineConfig` 的 `vite.config.ts` 进行类型检查时，也会加载浏览器类型。运行 `tsc --noEmit --listFiles` 可查看项目是否加载了 `@vitest/browser/matchers.d.ts`。冲突会产生两种影响：
+
+- 设置 `skipLibCheck: false` 时，TypeScript 会在 Vitest 的 `.d.ts` 文件中报告 `TS2320`（“接口 `Assertion<R, T>` 不能同时扩展多个类型”）。
+- TypeScript 使用最先加载的签名。如果先加载浏览器类型，即使设置了 `skipLibCheck: true`，也会拒绝 `toHaveTextContent(/pattern/)` 以及 `toHaveStyle()` 中的 CSS 自定义属性。
+
+请依次尝试以下解决方法：
+
+1. **将 `@testing-library/jest-dom` 升级到 `8.0.0` 或更高版本**，消除其 `TS2428` 错误（由于 `peerDependencies.vitest: ">=5 <6"`，请先升级 Vitest，或让 `vp migrate` 在安装 jest-dom 8 之前升级 Vitest。将 jest-dom 8 安装到 Vitest 4 项目会导致 npm 对等依赖解析失败，报 `ERESOLVE` 错误）。请保留上文介绍的运行时导入和匹配器声明。
+2. **如果 `tsc --noEmit` 仍在 `.d.ts` 文件中报告 `TS2428`/`TS2320`**（上文提到的 `@vitest/browser` 冲突，或自定义 `interface Assertion<...>` 扩展与其他合并的 `Assertion` 声明的类型参数默认值不同），请设置 `compilerOptions.skipLibCheck: true`，并通过 `.ts` 源文件或测试文件验证匹配器类型（TypeScript 的 `skipLibCheck` 只会跳过 `.d.ts`，不会跳过 `.ts` 文件）。使用 `vite-plus/test` 提供的 `expectTypeOf(result).toEqualTypeOf<void>()` 检查同步匹配器结果。这会拒绝 `any`。对于参数类型错误的调用，请使用 `// @ts-expect-error`。
+3. **如果 TypeScript 在 Node 测试中拒绝有效的 jest-dom 调用**，请先加载 jest-dom 类型，再加载浏览器类型。如果项目只对 Node 测试进行类型检查，请在 `files` 中列出初始化文件，TypeScript 会先加载它再加载 `include`：
+
+   ```json [tsconfig.json]
+   {
+     "files": ["test/setup.ts"],
+     "include": ["**/*"]
+   }
+   ```
+
+   在 `compilerOptions.types` 中添加条目不会改变顺序，因为 TypeScript 在项目文件之后才加载它。
+
+   如果包中还有浏览器测试，请用单独的 `tsconfig` 文件检查它们，并排除 jest-dom 初始化文件。在共享项目中，先加载 jest-dom 会拒绝有效的浏览器断言，例如不带参数的 `toHaveTextContent()`，或在 `toContainElement()` 中使用定位器。它还会接受浏览器匹配器不支持的 `toHaveTextContent(/pattern/)`。
+
+**自定义匹配器泛型（`assertion-types`）。** Vitest 5 的接口为 `Assertion<R extends void | Promise<void> = void, T = unknown>` 和 `Matchers<R extends void | Promise<void> = void | Promise<void>, T = unknown>`，**返回类型 `R` 在前，接收值的类型 `T` 在后**。同步匹配器返回 `R`。始终异步运行的匹配器返回 `Promise<void>`，即使直接在 `expect(value)` 上调用也一样。两个参数都有默认值。如果方法不需要 `T`，请使用 `Matchers<R>`。如果所有方法都返回 `Promise<void>`，请使用 `Matchers`。下例展示完整签名。
+
+```ts
+// Before (Vitest 4)
+import 'vitest';
+declare module 'vitest' {
+  interface Assertion<T = any> {
+    toBeWithinRange(floor: number, ceiling: number): T;
+  }
+}
+
+// After (Vitest 5 without a direct vitest dependency)
+import 'vite-plus/test';
+declare module 'vite-plus/test' {
+  interface Matchers<R extends void | Promise<void> = void | Promise<void>, T = unknown> {
+    toBeWithinRange(floor: number, ceiling: number): R;
+  }
+}
+```
+
+要移除对 `vitest` 的直接依赖，请按上例将导入和匹配器扩展都改为 `vite-plus/test`。`vp migrate` 会重写导入，但会保留 `declare module 'vitest'`。若保留该扩展目标，包含声明的包就需要直接依赖 `vitest`，并将其固定到 Vite+ 内置的确切版本。参见[何时直接需要 Vitest](./migrate-rules.md#when-vitest-is-directly-required)。
+
+如果 `vite.config.*` 中有 `lint` 块，`vite-plus/vitest-matcher-types` 会默认检查这些声明，报告旧式 Jest 命名空间、错误的泛型形式，以及返回接收值类型而非结果类型的匹配器方法。这补充了常规的 `tsc --noEmit` 检查，后者可能允许丢弃类型为 `unknown` 的匹配器结果。如何禁用此规则以及兼容性包的处理方式，参见[代码检查指南](/guide/lint#vitest-custom-matcher-types)。
+
+**全局类型。** 如果测试使用全局变量（`test.globals: true`），请将 `tsconfig.json` 的 `compilerOptions.types` 中的 `'vitest/globals'` 替换为 `'vite-plus/test/globals'`（由 `vite-plus` 导出为 `dist/test/globals.d.ts`）。若保留 `'vitest/globals'`，就需要直接依赖 `vitest`，且版本必须与内置版本一致。
 
 | 范围                  | 必需审查内容                                                                                                                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 测试选择                | 完整测试名称使用 `>` 分隔。检查跨越套件边界的名称筛选；单段筛选无需审查。                                                                                                                    |
 | 提升的 mock             | 检查被捕获的变量后，将嵌套的 `vi.mock`、`vi.unmock` 和 `vi.hoisted` 调用移至顶层。                                                                                                             |
 | 浏览器自动 mock         | 不带 factory 的 mock 会保留 mock 默认值。需要真实实现时，请选择 `{ spy: true }`。                                                                                                              |
 | 构造函数 mock           | 检查 `vi.fn`、`vi.spyOn` 和 `mockImplementation` 的原型、方法及 `instanceof` 行为。                                                                                                             |
 | 基准测试                | 审查迁移无法转换的基准调用、比较组和已移除的报告选项。保留 `benchmark.enabled` 和 `benchmark.include` 等受支持选项。                                                                               |
-| 异步断言                | 对 `resolves`、`rejects`、文件快照、poll 和浏览器断言进行等待或返回。审查 `expect.poll` 超时，不要通过延长超时来掩盖失败。                                                                        |
-| 匹配器类型              | 根据返回值和接收值类型参数更新旧的 `Assertion<T>`、`Matchers<T>` 和 `jest.Matchers` 声明。                                                                                                      |
+| 异步断言 | 等待或返回 `resolves`、`rejects`、文件快照、轮询、浏览器断言以及包含这些操作的回调。检查 `expect.poll` 的超时设置，避免通过延长超时来掩盖失败。 |
+| 匹配器类型 | 将旧的 `Assertion<T>`、`Matchers<T>` 和 `jest.Matchers` 声明更新为 `<R, T>`（返回类型 `R` 在前，接收值类型 `T` 在后。建议使用 `Matchers<R, T>`，避免默认类型不匹配导致 `TS2428`）。 |
 | 浏览器命令              | 使用 `SerializedLocator` 对象，而不是选择器字符串。                                                                                                                                           |
 | 浏览器 UI               | 使用 Vitest 打印的 URL，包括 UI token 和 orchestrator `sessionId`。在固定 viewport 下检查有头和无头截图。                                                                                       |
 | 项目配置                | 检查动态项目、根配置合并、嵌套项目，以及假设每个项目只运行一次服务器或配置的钩子。                                                                                                               |

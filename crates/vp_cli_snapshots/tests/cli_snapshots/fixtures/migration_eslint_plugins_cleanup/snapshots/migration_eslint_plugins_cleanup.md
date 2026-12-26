@@ -1,22 +1,22 @@
-# 迁移 ESLint 插件清理
+# migration_eslint_plugins_cleanup
 
 ## `vp migrate --no-interactive`
 
-迁移应移除 ESLint、插件、配置、作用域、格式化程序和 ESLint 对等依赖
+migrate the ESLint configuration
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移到 Vite+ <版本>
-• Node <版本>  pnpm <版本>
-• 已应用 4 项配置更新
-• 已将 ESLint 规则迁移到 Oxlint
-• 已为框架组件文件添加 TypeScript shim
+◇ Migrated . to Vite+ <version>
+• Node <version>  pnpm <version>
+• 4 config updates applied
+• ESLint rules migrated to Oxlint
+• TypeScript shim added for framework component files
 ```
 
 ## `vpt print-file package.json`
 
-验证全面的 ESLint 生态系统清理
+remove dev-only ESLint tooling and keep both declarations of the ESLint peer
 
 ```
 {
@@ -29,19 +29,24 @@ VITE+ - Web 的统一工具链
   },
   "devDependencies": {
     "@nuxt/kit": "^3.13.0",
+    "@types/eslint": "^9.0.0",
     "@types/node": "^22.0.0",
     "@typescript-eslint/utils": "^8.0.0",
     "@vitejs/plugin-vue": "^6.0.0",
+    "eslint": "^9.0.0",
     "vite": "catalog:",
     "vue": "^3.5.0",
     "vite-plus": "catalog:"
+  },
+  "peerDependencies": {
+    "eslint": ">=9"
   }
 }
 ```
 
 ## `vpt stat-file eslint.config.mjs --assert-not file`
 
-检查 eslint 配置是否已移除
+check eslint config is removed
 
 ```
 eslint.config.mjs: missing
@@ -49,7 +54,7 @@ eslint.config.mjs: missing
 
 ## `vpt print-file vite.config.ts`
 
-验证生成的 vite.config.ts
+verify the generated vite.config.ts
 
 ```
 import { defineConfig } from 'vite-plus';
@@ -73,7 +78,8 @@ export default defineConfig({
     },
     "rules": {
       "no-unused-vars": "error",
-      "vite-plus/prefer-vite-plus-imports": "error"
+      "vite-plus/prefer-vite-plus-imports": "error",
+      "vite-plus/vitest-matcher-types": "error"
     },
     "options": {
       "typeAware": true,

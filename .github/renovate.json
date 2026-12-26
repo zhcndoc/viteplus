@@ -1,9 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>Boshen/renovate"],
-  "description": "Skip lockfile artifact updates (npm and cargo): they fail in Renovate's clone because vite/ and rolldown/ are gitignored. The renovate-lockfiles workflow regenerates lockfiles on renovate/** pushes; gitIgnoredAuthors keeps Renovate managing branches with its commits. ignorePaths excludes test fixtures: their deps are test data, and the migration_monorepo_pnpm_overrides_dependency_selector fixture's multi-level pnpm override selector aborts the whole Renovate scan with ERR_PNPM_INVALID_SELECTOR.",
+  "description": "Skip lockfile artifact updates (npm and cargo): they fail in Renovate's clone because vite/ and rolldown/ are gitignored. The renovate-lockfiles workflow regenerates lockfiles on renovate/** pushes; gitIgnoredAuthors keeps Renovate managing branches with its commits. ignorePaths excludes test fixtures: their deps are test data, and the migration_monorepo_pnpm_overrides_dependency_selector fixture's multi-level pnpm override selector aborts the whole Renovate scan with ERR_PNPM_INVALID_SELECTOR. updatePinnedDependencies overrides the shared preset, which sets it to false and makes Renovate skip each exact version before lookup. Package rules disable the exact pins that maintainers update by hand.",
   "gitIgnoredAuthors": ["278573678+voidzero-guard[bot]@users.noreply.github.com"],
   "skipArtifactsUpdate": true,
+  "updatePinnedDependencies": true,
   "ignorePaths": [
     "bench/fixtures/**",
     "crates/vp_cli_snapshots/tests/cli_snapshots/fixtures/**",
@@ -38,7 +39,8 @@
       "managerFilePatterns": ["/^\\.github/actions/setup-xwin/action\\.yml$/"],
       "matchStrings": ["CARGO_XWIN_VERSION: '(?<currentValue>[^']+)'"],
       "depNameTemplate": "cargo-xwin",
-      "datasourceTemplate": "crate"
+      "datasourceTemplate": "crate",
+      "versioningTemplate": "semver"
     },
     {
       "description": "Update the Windows SDK release and its archive checksum together.",
@@ -53,6 +55,19 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Raise the Cargo.toml requirement on every crate update. Under the preset's rangeStrategy auto, Renovate updates only Cargo.lock when the new version fits the existing requirement, but skipArtifactsUpdate stops it from writing Cargo.lock, and the renovate-lockfiles workflow runs cargo metadata, which keeps any locked version Cargo.toml still allows. With the requirement raised, cargo metadata moves the lock to the new version.",
+      "matchManagers": ["cargo"],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Require review for cargo-zigbuild updates, as for the Windows build toolchain.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchDepNames": ["cargo-zigbuild"],
+      "groupName": "cargo-zigbuild",
+      "automerge": false
+    },
     {
       "description": "Manage the shared Node.js pin through .github/workflows/upgrade-deps.yml.",
       "matchFileNames": [".node-version"],
@@ -94,20 +109,20 @@
         "lint-staged",
         "oxfmt",
         "oxlint",
-        "oxlint-tsgolint",
         "tsdown",
+        "tsrs",
         "vite",
         "vitest",
         "vitest-dev",
-        "yuku-parser"
+        "yuku"
       ],
       "enabled": false
     },
     {
-      "description": "Core's postcss and fsevents ranges follow the bundled Vite version through upgrade-deps.ts --sync-bundled-deps.",
+      "description": "Core's postcss and optional native dependency ranges follow the bundled Vite version through upgrade-deps.ts --sync-bundled-deps.",
       "matchManagers": ["npm"],
       "matchFileNames": ["packages/core/package.json"],
-      "matchPackageNames": ["postcss", "fsevents"],
+      "matchPackageNames": ["postcss", "fsevents", "napi-windows-process-start-time"],
       "matchDepTypes": ["dependencies", "optionalDependencies"],
       "enabled": false
     },
@@ -136,7 +151,6 @@
         "@rolldown/pluginutils",
         "@types/node",
         "cac",
-        "consola",
         "emnapi",
         "execa",
         "fresh-import",
@@ -162,8 +176,7 @@
         "anyhow",
         "append-only-vec",
         "arcstr",
-        "async-channel",
-        "async-scoped",
+        "async-lock",
         "base-encode",
         "base64-simd",
         "bitflags",
@@ -172,6 +185,7 @@
         "dashmap",
         "derive_more",
         "dunce",
+        "event-listener",
         "fast-glob",
         "flate2",
         "form_urlencoded",
@@ -188,6 +202,7 @@
         "json-escape-simd",
         "json-strip-comments",
         "jsonschema",
+        "libc",
         "memchr",
         "mimalloc-safe",
         "mime",
@@ -197,7 +212,6 @@
         "nodejs-built-in-modules",
         "nom",
         "num-bigint",
-        "num_cpus",
         "owo-colors",
         "parking_lot",
         "path-posix",
@@ -211,6 +225,7 @@
         "rolldown-ariadne",
         "rolldown-notify",
         "rolldown-notify-debouncer-full",
+        "rolldown-notify-napi",
         "rustc-hash",
         "schemars",
         "self_cell",
@@ -232,6 +247,7 @@
         "uuid",
         "vfs",
         "walkdir",
+        "windows-sys",
         "xxhash-rust"
       ],
       "enabled": false

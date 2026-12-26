@@ -4,6 +4,8 @@ Vite+ 支持在根目录使用 `vite.config.ts` 的多仓库。你可以在根�
 
 由于 `vite.config.ts` 本质上就是 JavaScript，你可以选择把整个配置都放在这个文件中，或者使用常规的 JavaScript 导入来组合配置。你仍然可以在每个包中保留独立的 `vite.config.ts` 文件，用于 Vite、Vitest、框架或运行时配置。
 
+<a id="root-config-with-overrides"></a>
+
 ## 带覆盖配置的根配置
 
 从工作区根目录运行 `vp lint`、`vp fmt` 和 `vp check`，即可在各个包中应用根目录的 lint 和格式设置。这些命令不会将嵌套配置应用到单个文件。请在根目录的 `vite.config.ts` 中使用 overrides 定义特定文件或包的设置。

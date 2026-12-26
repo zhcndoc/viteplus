@@ -35,25 +35,30 @@
 
 ## 提案
 
-分为四个部分：
+分为五部分：
 
-1. 将文档构建和部署步骤提取到
-   `.github/actions/deploy-docs` 复合操作中，这是仓库中共享步骤序列的约定（参见 `.github/actions/clone`、`build-windows-cli`）。
+1. 将文档的构建和部署步骤提取为 `.github/actions/build-docs` 和 `.github/actions/deploy-docs` 组合操作，这遵循了仓库共享步骤序列的惯例（参见 `.github/actions/clone`、`build-windows-cli`）。
 2. 将 `deploy-docs.yml` 精简为仅手动（`workflow_dispatch`）执行的生产环境部署，并运行该复合操作。
 3. 在 `release.yml` 中添加一个 `deploy-docs` 任务，在发布完成后运行该复合操作。
 4. 添加 `deploy-docs-main.yml`，接管 push 触发器，并将 `main` 部署到 `viteplus-main` 预览项目。
-5. 将 `deploy-docs-preview.yml` 切换为使用该复合操作；其触发器、staging 目标和 PR 评论步骤保持不变。
+5. 将 `deploy-docs-preview.yml` 拆分为构建作业和部署作业。PR 预览仍在 `pull_request` 时运行，但操作路径筛选条件从 `deploy-docs/**` 改为 `build-docs/**`。预发布目标和 PR 评论步骤保持不变。
 
-### `.github/actions/deploy-docs`
+### `.github/actions/build-docs`
 
-该复合操作包含所有文档部署共享的步骤：`setup-vp`、使用 Vite Task 远程缓存的 `vp run build`，以及 `vpx void deploy`。其输入包括：
+这个组合操作包含所有文档构建共享的步骤：使用 Vite Task 远程缓存执行 `setup-vp` 和 `vp run build`。它的输入参数如下：
 
-- `void-project`：部署目标。
-- `void-token`：复合操作无法读取 secrets，因此由调用方传入 `secrets.VOID_TOKEN`。
 - `site-origin`（可选）：非生产环境部署时使用的来源。
 - `remote-cache`（可选，默认值为 `read-write`）：Vite Task 远程缓存访问权限。上传缓存的调用方需要授予 `id-token: write` 以进行身份验证；PR 预览传入 `read`，这样可以复用缓存构建但不会上传。
 
-调用方先检出仓库，然后运行该操作。
+### `.github/actions/deploy-docs`
+
+这个组合操作在调用方的作业中先运行 `build-docs`，再运行 `vpx void deploy`。它的输入参数如下：
+
+- `void-project`：部署目标。
+- `void-token`：复合操作无法读取 secrets，因此由调用方传入 `secrets.VOID_TOKEN`。
+- `site-origin`（可选）：传递给 `build-docs`。
+
+调用方先检出仓库，再运行该操作。构建在持有令牌的作业中运行，因此只有部署已审查代码的工作流才使用该操作。
 
 ### `deploy-docs.yml`
 
@@ -133,6 +138,7 @@ on:
       - 'packages/cli/install.sh'
       - 'packages/cli/install.ps1'
       - '.github/workflows/deploy-docs-main.yml'
+      - '.github/actions/build-docs/**'
       - '.github/actions/deploy-docs/**'
 
 concurrency:
@@ -160,13 +166,26 @@ jobs:
 - 所有文档部署共享 Vite Task 远程缓存；`DOCS_SITE_ORIGIN` 是任务指纹的一部分，因此每个部署目标只会复用自身的构建。
 - 工作流上线前的准备：在 void 平台上创建 `viteplus-main` 项目（部署使用同一个 `VOID_TOKEN` secret），添加 DNS CNAME `main.viteplus.dev` -> `viteplus-main.void.app`，并将自定义域名绑定到该项目。
 
-`deploy-docs-preview.yml` 保留其触发器、`viteplus-staging.void.app` 目标和 PR 评论步骤，现在改为运行相同的复合操作。按 PR 区分的 staging 部署仍然是合并前审查文档变更的场所。
+### `deploy-docs-preview.yml`：PR 预览
+
+`deploy-docs-preview.yml` 保留 `viteplus-staging.void.app` 目标和 PR 评论步骤。每个 PR 的预发布部署仍用于在合并前审查文档变更。
+
+PR 预览仍在 `pull_request` 时运行。操作路径筛选条件从 `deploy-docs/**` 改为 `build-docs/**`。推送到 `main` 时，任一操作有变更都会触发预览。
+
+这个工作流在人工审查 PR 之前就会启动，且作业中较早运行的代码可以通过 `GITHUB_ENV`、`GITHUB_PATH` 或文件更改后续步骤。因此它使用两个作业：
+
+- `build` 在没有令牌的情况下运行 `build-docs`，并将 `.vitepress/dist` 作为构件上传。
+- `staging-deploy` 持有令牌。它不检出代码、不运行本地操作，也不还原缓存。它从一个只包含该构件的目录进行部署，因为 `void deploy` 会执行 `void.config.ts`，并读取工作目录中的 `package.json`、Wrangler 和 `.void` 文件。
+
+这种拆分无法阻止有写入权限的人：`pull_request` 运行使用 PR 中的工作流文件，因此修改该文件仍可读取密钥。
+
+生产部署和 `main` 预览仍使用一个作业。它们部署的是通过审查的提交，并直接发布构建输出：恶意构建即使没有令牌，也能将自己的 `install.sh` 放到 viteplus.dev 上。
 
 ### 文档中的基于来源的安装 URL
 
 文档在 Markdown 代码块和首页 Vue 组件中硬编码了生产环境安装器快捷 URL（`https://vite.plus`、`https://vite.plus/ps1`）。预览部署必须将它们指向自身的安装脚本（例如 `https://main.viteplus.dev/install.sh`），否则阅读尚未发布的安装文档时会运行生产环境安装器。
 
-复合操作将其 `site-origin` 输入作为 `DOCS_SITE_ORIGIN` 传递给文档构建。当设置该变量时：
+`build-docs` 操作将其 `site-origin` 输入以 `DOCS_SITE_ORIGIN` 形式传递给文档构建。设置该变量后：
 
 - `.vitepress/config.mts` 中的 markdown-it 规则会重写围栏代码、行内代码、文本和链接 href 中的安装 URL。其他 `viteplus.dev` 子域名（`setup.`、`registry-bridge.`）保持不变。
 - Vue 组件（首页安装命令、AI 文案提示）会读取根据同一来源计算出的 `__DOCS_*__` define 常量。AI 提示还会指向部署自身的 `llms-full.txt`。
@@ -196,7 +215,7 @@ jobs:
 ## 行为变更
 
 | 事件                                               | 之前                       | 之后                                      |
-| -------------------------------------------------- | -------------------------- | ----------------------------------------- |
+| ---------------------------------------------------- | --------------------------- | ----------------------------------------------- |
 | 文档变更合并到 `main`                              | 生产部署                   | 部署预览到 `main.viteplus.dev`             |
 | `install.sh` / `install.ps1` 变更合并到 `main`     | 生产部署                   | 部署预览到 `main.viteplus.dev`             |
 | 发布稳定版本                                       | 不部署文档                 | 从发布提交进行生产部署                    |
@@ -214,7 +233,7 @@ jobs:
 
 - **仅限制安装脚本的部署，继续为 `docs/**` 保留推送部署。** 解决了问题 2，但没有解决问题 1，并且会让 `docs/guide/package-management.md` 与其所描述的脚本逐渐不一致。同一站点上存在两条新鲜度渠道。
 - **版本化文档。** 发布 `main`，但在相应版本发布前隐藏未发布的章节。这需要编写约定以及主题/工具支持，不在本次范围内。
-- **使用从 `release.yml` 调用的可复用工作流（`workflow_call`），而不是复合操作。** `reusable-release-build.yml` 已经先例，但它复用的是整个作业矩阵；文档部署复用的是不同触发器、门控条件和并发设置的作业中的步骤序列，这正是 `.github/actions` 复合操作的用途。`workflow_call` 还带来一些细节问题：被调用的工作流会继承调用方的 `github` 上下文和事件，其工作流级并发设置不会生效，并且必须声明和传递机密。复合操作避免了这三个问题，同时还可供 `deploy-docs-preview.yml` 使用。
+- **使用从 `release.yml` 调用的可复用工作流（`workflow_call`），代替组合操作。** `reusable-release-build.yml` 有先例，但它复用整个作业矩阵；文档部署要在触发器、前置条件和并发设置各异的作业中复用一组步骤，这正是 `.github/actions` 中组合操作的用途。`workflow_call` 还有一些细节要注意：被调用的工作流继承调用方的 `github` 上下文和事件，其工作流级并发设置无效，且必须声明并转发密钥。组合操作避开了这三个问题。
 - **使用一个工作流文件处理生产环境和 `main` 预览环境，根据触发器选择项目。** 从 `github.event_name` 选择 `VOID_PROJECT` 是隐式且脆弱的，而 `release.yml` 仍然需要自己的发布门控作业。使用明确指定项目的精简包装器更易读。
 - **将 `main` 预览部署到现有的 `viteplus-staging` 项目。** PR 预览也会部署到该项目，并在每次 PR 推送时覆盖 `main` 预览。
 

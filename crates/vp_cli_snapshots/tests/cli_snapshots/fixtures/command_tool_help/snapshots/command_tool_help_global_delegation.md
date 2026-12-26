@@ -1,40 +1,41 @@
-# 命令工具帮助全局委托
+# command_tool_help_global_delegation
 
-全局顶层帮助将委托给本地的 vite-plus CLI。
+Global top-level help delegates to the local vite-plus CLI.
 
 ## `vp dev --help`
 
 ```
-VITE+ - Web 统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-用法: vp dev [ROOT] [OPTIONS]
+Usage: vp dev [ROOT] [OPTIONS]
 
-运行开发服务器。
-选项将传递给 Vite。
+Run the development server.
+Options are forwarded to Vite.
 
-参数:
-  [ROOT]  项目根目录（默认: 当前目录）
+Arguments:
+  [ROOT]  Project root directory (default: current directory)
 
-选项:
-  --host [host]           [string] 指定主机名
-  --port <port>           [number] 指定端口
-  --open [path]           [boolean | string] 启动时打开浏览器
-  --cors                  [boolean] 启用 CORS
-  --strictPort            [boolean] 如果指定端口已被占用则退出
-  --force                 [boolean] 强制优化器忽略缓存并重新打包
-  --experimentalBundle    [boolean] 使用实验性的完整打包模式（此功能高度实验性）
-  --base <path>           [string] 公共基础路径（默认: /）
+Options:
+  --host [host]           [string] specify hostname
+  --port <port>           [number] specify port
+  --open [path]           [boolean | string] open browser on startup
+  --cors                  [boolean] enable CORS
+  --strictPort            [boolean] exit if specified port is already in use
+  --force                 [boolean] force the optimizer to ignore the cache and re-bundle
+  --experimentalBundle    [boolean] use experimental full bundle mode (this is highly experimental)
+  --base <path>           [string] public base path (default: /)
   -l, --logLevel <level>  [string] info | warn | error | silent
-  --clearScreen           [boolean] 允许/禁用日志记录时清屏
-  -d, --debug [feat]      [string | boolean] 显示调试日志
-  -f, --filter <filter>   [string] 筛选调试日志
-  -m, --mode <mode>       [string] 设置环境模式
-  -h, --help              显示此消息
+  --clearScreen           [boolean] allow/disable clear screen when logging
+  -d, --debug [feat]      [string | boolean] show debug logs
+  -f, --filter <filter>   [string] filter debug logs
+  -m, --mode <mode>       [string] set env mode
+  --bypass-lock           [boolean] disable process locks
+  -h, --help              Display this message
 
-示例:
+Examples:
   vp dev
   vp dev --open
   vp dev --host localhost --port 5173
 
-文档: https://viteplus.dev/guide/dev
+Documentation: https://viteplus.dev/guide/dev
 ```

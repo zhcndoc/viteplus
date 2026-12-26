@@ -51,14 +51,16 @@ interface DevEngineDependency {
 
 ### 当前 Vite+ 行为
 
+目录占位符遵循 [`VpDirs` 类别映射](./directory-layout.md#category-mapping)。
+
 **Node.js 解析链** (`crates/vp_global_cli/src/commands/env/config.rs`, `crates/vp_js_runtime/src/runtime.rs`):
 
 1. `VP_NODE_VERSION` 环境变量（会话级）
-2. `~/.vite-plus/.session-node-version`（会话级）
+2. `<STATE>/.session-node-version`（会话）
 3. `.node-version`（向上遍历）
 4. `package.json#engines.node`（向上遍历）
 5. `package.json#devEngines.runtime[name="node"]`（向上遍历）
-6. 用户默认值（`~/.vite-plus/config.json`）
+6. 用户默认值（`<CONFIG>/config.json`）
 7. 最新 LTS 版本
 
 **包管理器检测链** (`crates/vp_pm_cli/src/package_manager.rs`; [rfcs/package-manager-detection.md](./package-manager-detection.md) 已随本 RFC 更新，并记录了新链路):
@@ -149,12 +151,12 @@ pub struct DevEngines {
 
 #### 2.3 `onFail` 语义
 
-> **状态：**截至本 PR，`runtime.onFail` **已解析并保留，但尚未真正生效**。管理模式总是解析并下载所需版本（等同于 `onFail: "download"`），而解析/下载失败无论声明的 `onFail` 是什么都会作为错误暴露。下表是计划中的未来行为，记录在 [Deferred / Future Work](#deferred--future-work) 中。
+> **状态：** 仅当 `devEngines.runtime.version` 无效时才会执行 `runtime.onFail` 指定的操作（见第 2.4 节的规则）。其他情况下，**目前只解析和保留该值，尚未执行对应操作**：托管模式始终解析并下载请求的版本（相当于 `onFail: "download"`），无论声明了什么 `onFail`，解析或下载失败都会报错。下表为预期的未来行为，进度见[推迟的工作 / 后续工作](#deferred--future-work)。
 
 实现后预期语义：管理模式已经实现了最强补救措施（`download`），因此 `onFail` 主要在无法补救或处于系统优先模式（`vp env off`）时才有意义：
 
 | `onFail`          | 管理模式（`vp env on`，默认）                                          | 系统优先模式（`vp env off`）                                                  |
-| ----------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| ----------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `ignore`          | 跳过该条目继续解析                                                         | 跳过该条目；使用系统 Node                                                   |
 | `warn`            | 正常解析并下载；若失败则警告并继续链路                                     | 若系统 Node 不满足范围：警告，然后仍然使用系统 Node                          |
 | `error`（默认）   | 正常解析并下载；若失败则以错误退出                                         | 若系统 Node 不满足范围：以错误退出                                            |
@@ -184,7 +186,7 @@ pub struct DevEngines {
 值语义（与已实现的 `vp env pin` 行为一致，即在 pin 时将所有输入解析为精确版本；两种目标完全相同）：
 
 | 输入              | 写入目标（`.node-version` 或 `devEngines.runtime.version`）                            |
-| ----------------- | ---------------------------------------------------------------------------------------- |
+| ----------------- | ------------------------------------------------------------------------------ |
 | `24.11.1`（精确） | `24.11.1`（已针对注册表验证）                                                         |
 | `24`（部分）      | 在 pin 时解析为精确版本（例如 `24.11.1`）                                                |
 | `^24.0.0`（范围） | 在 pin 时解析为精确版本                                                                  |
@@ -192,7 +194,18 @@ pub struct DevEngines {
 
 pin 始终写入精确版本（“pin”就是锁定；这也是当前 `.node-version` 的行为，并会保留给两个目标）。偏好在 `devEngines.runtime` 中保留范围的团队可以直接编辑 `package.json`；Vite+ 会读取并保留范围，只是不通过 `vp env pin` 代写它们。第 5.2 节中的 alias 到 semver 转换表适用于 `vp migrate`（它会保留 `.nvmrc` 值的浮动意图），不适用于 pin。
 
-规则：Vite+ 在**读取**时保持宽容（`devEngines.runtime.version` 中即使是别名也能解析，但 `doctor` 会警告其不符合规范），在**写入**时保持严格（只会向 `devEngines` 写入有效的 semver 范围或精确版本）。
+规则：与 npm 和 pnpm 一样，无论读取还是写入，`devEngines.runtime.version` 都只接受 semver 精确版本和版本范围。Vite+ 不会在这个字段中解析 Node.js 别名（`lts`、`lts/*`、`lts/iron`、`lts/-1`、`latest`）。`vp env pin lts` 等 CLI 输入仍接受别名，并写入解析出的精确版本。`.node-version` 和 `.nvmrc` 仍支持别名。
+
+如果本应由无效版本（别名或其他非 semver 值）决定要使用的 Node.js 版本，则应用该条目的有效 `onFail` 策略：
+
+| `onFail` | `devEngines.runtime.version` 无效时的行为 |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `error`（默认） | 失败：`devEngines.runtime.version "lts/*" in <path> is not a valid semver range (see devEngines spec)` |
+| `download` | 与 `error` 一样失败：没有可下载的版本（这种情况下 npm 也将 `download` 视为 `error`） |
+| `warn` | 将同一条消息作为警告打印，然后继续检查优先级较低的来源 |
+| `ignore` | 继续检查优先级较低的来源，不输出消息 |
+
+如果同一目录中的有效 `.node-version` 决定了所用版本，`devEngines.runtime` 就只用作兼容性约束。此时，和版本不满足约束的情况一样，无效值只会触发警告（除非 `onFail` 为 `ignore`），不会导致失败。两种情况下 `vp env doctor` 都会报告无效值。
 
 当 `.node-version` 是写入目标，且同时存在 `devEngines.runtime` 的 node 条目时：
 
@@ -221,15 +234,24 @@ pin 始终写入精确版本（“pin”就是锁定；这也是当前 `.node-ve
 - `packageManager` 字段驱动选择（它是精确且可通过 hash 验证的，也符合 Corepack 的优先级）。
 - 如果该字段的名称或版本不满足 `devEngines.packageManager` 约束，命令会输出一行警告，`vp env doctor` 会报告细节。警告会说明这将在未来版本中变为硬错误（先警告、后报错的过渡）。npm 在这种情况下已经会报错，因此由 npm 驱动的项目今天就能得到强制检查。
 
+<a id="32-resolving-a-devenginespackagemanager-entry"></a>
+
 #### 3.2 解析 `devEngines.packageManager` 条目
 
-- `name` 必须是 `pnpm`、`yarn`、`npm`、`bun` 之一。对于其他名称（规范允许命名空间开放）：在数组形式下，跳到下一项；如果不再有可用条目，则应用最后一个条目的有效 `onFail`（`error` → 以清晰消息失败；`ignore`/`warn` → 继续沿检测链向下）。对不支持的管理器，`download` 会报错。
+- `name` 必须是 `pnpm`、`yarn`、`npm`、`bun` 之一。对于其他名称（规范没有限定命名空间）：如果使用数组形式，则跳至下一条；如果没有剩余可用条目，则应用最后一条的有效 `onFail` 策略（`error` → 运行包管理器的命令会失败并给出明确消息，shim 和 `vp env` 不选择任何包管理器，但 `vp env install pm`、`vp env use pm` 和 `vp env print pm` 仍会报错；`ignore`/`warn` → 继续后续检测）。对不支持的包管理器使用 `download` 会报错。
 - `version` 可以是精确值、范围或缺失：
   - 精确值（`11.5.1`）：直接使用（与 `packageManager` 字段路径相同，只是没有 hash）。
   - 范围（`^11.0.0`）或缺失（= 任意）：
-    1. 如果 `$VP_HOME/package_manager/<name>/` 下已有已下载版本满足该范围，则使用其中最高的满足版本（适合离线，无需网络）。
-    2. 否则从 npm registry 解析最新的满足版本，获取精简元数据文档（`Accept: application/vnd.npm.install-v1+json`，以 KB 计，而不是多 MB 的完整 packument）并下载。
-  - 一旦某个满足的版本已下载，步骤 1 会短路后续所有解析，因此 registry 只会在没有已缓存满足版本时被查询（不需要单独的 TTL 缓存）。
+    1. 对于 pnpm 版本范围，如果 `pnpm-lock.yaml` 的 env 文档锁定的版本（`importers["."].packageManagerDependencies.pnpm.version`）满足范围，则使用该版本。pnpm 11+ 将此文档写在锁文件开头，采用 `download` 策略时，无论启动它的是哪个版本，都会在启动时切换到锁定的版本。启动其他版本会使 pnpm 重新下载锁定的版本，离线时则依赖它自己的缓存（#3790）。与 pnpm 一样，Vite+ 仅在文件以 `---` 行开头时读取 env 文档，并在下一个 `---` 行停止，因此不会读取依赖图。没有指定版本仍表示“任意版本”：未声明版本时 pnpm 不会切换。
+       - Vite+ 会预判 pnpm 在运行命令前会做出的决定，无需为此启动 pnpm 进程。它按照 pnpm 的优先级顺序，从 pnpm 的配置源读取三项设置：命令行（`--pm-on-fail`、`--lockfile`/`--no-lockfile`、`--lockfile-dir` 及其 `--config.<key>=<value>` 形式）、`PNPM_CONFIG_*` 环境变量（优先使用大写名称，空值视为未设置），最后是 `pnpm-workspace.yaml`。`pmOnFail` 还会读取 pnpm 全局 `config.yaml` 中的值，优先级最低。该文件依次在 `PNPM_CONFIG_HOME`、`$XDG_CONFIG_HOME/pnpm` 或平台默认位置（`~/Library/Preferences/pnpm`、`%LOCALAPPDATA%\pnpm\config`、`~/.config/pnpm`）中查找。为做出这一决定，pnpm 不会从全局文件读取 `lockfile` 或 `lockfileDir`。
+       - pnpm 不会切换版本时，Vite+ 会跳过锁定版本：`pmOnFail` 或条目的 `onFail` 不为 `download`；`lockfile` 为 `false`；某个 `MANAGE_PACKAGE_MANAGER_VERSIONS` 环境变量为 `false`；命令是全局命令（`-g`）；命令属于 pnpm 免于处理版本的命令（`dlx`、`store`、`env`、`setup` 等）；或者命令读取 pnpm 的全局配置（`config`、`get`、`set`）。`--location project` 会让配置命令和全局命令重新作用于项目，因此锁定版本会再次生效。仅 `add` 包管理器或仅对引擎执行 `update` 或 `outdated` 时，pnpm 也会保留当前版本。扫描逻辑未模拟这两种情况：Vite+ 会在这些情况下启动锁定的版本，pnpm 会使用该版本运行命令。
+       - 锁定版本属于 pnpm 运行命令所在的项目。`--dir`（`-C`、`--prefix`）指定该目录；未指定时，pnpm 从工作目录开始向上查找最近的、包含项目标记（`package.json`、`node_modules`、`pnpm-workspace.yaml` 等）的目录。pnpm 从该目录所属工作区根目录的清单中读取版本：如果上方最近的 `pnpm-workspace.yaml` 的 `packages` 包含该项目，或此目录没有清单，则使用该工作区；也可以使用 `*_CONFIG_WORKSPACE_DIR` 环境变量指定的目录。`packages` 之外的项目视为独立项目，使用 `--ignore-workspace` 时所有项目也都视为独立项目，并且不再读取 `pnpm-workspace.yaml` 的设置。如果这份清单与 Vite+ 用于解析版本范围的清单不同，则不会根据锁文件选择版本。
+       - pnpm shim 和 `vp env exec` 从 `--dir` 指定的目录查找项目。子进程保留原工作目录和参数，因此 pnpm 只会应用一次相对 `--dir` 路径。
+       - 如果配置源设置了 `lockfileDir`，锁文件就在该目录中，否则位于工作区根目录。命令行或环境中提供的相对值以 pnpm 运行命令的目录为基准解析，`pnpm-workspace.yaml` 中的相对值则以工作区根目录为基准。如果该目录中没有可用的锁定信息，工作区根目录中的过期锁文件不会参与选择版本。
+       - 此处的命令行来自 pnpm shim、vp 命令解析出的 pnpm 命令（`vp install --no-lockfile` 会运行 `pnpm install --no-lockfile`）或 `vp env exec --node <version>` 运行的 pnpm 命令。显式指定的 `--package-manager` 优先于锁文件，且不会读取命令行。`--` 后的参数及 `pnpm run`、`pnpm exec` 和 `pnpm create` 中脚本名或命令名之后的参数都属于子进程，不计入其中。如果第一个单词不属于 pnpm 命令，pnpm 也会将其作为脚本运行，因此 `pnpm build --dir ../dist` 等同于 `pnpm run build --dir ../dist`，`--dir` 会传给脚本。为了识别这样的单词，扫描逻辑保存了 pnpm 12.28.0 的命令名称和别名，并跳过前面的 `recursive` 和 `pm` 前缀。Vite+ 在设置 `PATH` 前读取命令行，以便环境设置和命令分派选择相同的版本。没有 pnpm 命令行的命令（`vp env`、`vp run` 和 `vp exec` 的 `PATH` 设置）会选择直接运行 `pnpm install` 时使用的版本。
+    2. 使用满足条件的最高版本，该版本必须有针对已配置注册表的[完整 `.cache-v1/<version>/r-<key>/` 安装](./package-manager-detection.md#installs-without-an-integrity-hash)。此步骤支持离线执行。
+    3. 否则，从 npm 注册表获取精简的元数据文档（`Accept: application/vnd.npm.install-v1+json`，大小为数 KB，而完整的 packument 有数 MB），解析满足条件的最新版本并下载。
+  - 覆盖设置（`VP_PNPM_VERSION`、会话默认值、命令中显式指定的规格）仍拥有最高优先级，绝不查询锁文件。
   - 预发布版本会被排除在范围解析之外，除非需求本身包含预发布标记（例如 `^12.0.0-0`），且没有稳定版本满足它。
 - `onFail`（当前 PR）：**只有在数组中没有任何条目命名受支持的包管理器时**才会生效（上面的那一项）——`ignore`/`warn` 继续沿检测链向下，`error`/`download` 失败。一旦选中了受支持条目，就**尚未**查询其 `onFail`：后续无法解析的范围或下载/安装失败会直接作为错误暴露，而不是回退到下一项。按条目回退（按顺序尝试每个受支持条目，在失败时应用其有效 `onFail`）记录在 [Deferred / Future Work](#deferred--future-work) 中。
 
@@ -260,7 +282,7 @@ Dependency-mutating commands such as `vp install` and `vp add` require an existi
 新增检查：
 
 | 检查                                                                       | 严重级别 | 示例消息                                                                                   |
-| -------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| --------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------------------------- |
 | `.node-version` 不满足 `devEngines.runtime[node].version`                 | 警告     | `.node-version (22.13.0) 不满足 devEngines.runtime "^24.0.0"`                             |
 | 解析到的 Node 版本不满足 `engines.node`                                    | 警告     | （扩展现有的 `check_version_compatibility` 警告）                                          |
 | `packageManager` 名称与 `devEngines.packageManager` 名称不同              | 警告     | `packageManager 是 "npm@11.4.0"，但 devEngines.packageManager 要求使用 "pnpm"`            |
@@ -307,7 +329,7 @@ Doctor 从不自动修复；它只会解释在优先级规则下哪个来源获�
 - `.nvmrc` / Volta 迁移目标为 `devEngines.runtime`；提示会明确目的地（“将 .nvmrc 迁移到 devEngines.runtime？”）。有效 semver 值原样迁移；别名值会在迁移时转换为 semver（评审决定）：
 
 | 源值（`.nvmrc`）           | 写入 `devEngines.runtime.version`           | 说明                                                                 |
-| -------------------------- | ------------------------------------------- | -------------------------------------------------------------------- |
+| --------------------------- | ------------------------------------------- | -------------------------------------------------------------------- |
 | `20.18.0` / `v20.18.0`     | `20.18.0`                                   | 精确值，原样保留（去掉 `v` 前缀）                                     |
 | `20` / `20.18` / `^20.0.0` | 原样                                        | 本来就是有效 semver 范围                                             |
 | `lts/iron`（代号）         | `^20.0.0`（该代号对应的主线）               | 同一发布线，忠实转换                                                 |
@@ -331,11 +353,11 @@ A small shared Rust helper (in `vp_shared`) will own "edit one field in package.
 ## 规范符合性矩阵
 
 | 规范特性                                              | 本 RFC 之后的 Vite+ 支持情况                                                                                                                                                              |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `runtime`（单个 + 数组）                              | 支持，针对 `name: "node"`；其他 runtime 由 doctor 暴露，不负责管理                                                                                                                        |
 | `packageManager`（单个 + 数组）                       | 支持，适用于 pnpm / yarn / npm / bun                                                                                                                                                      |
-| `version` 可选，semver 范围语法                       | 支持（宽松读取，严格写入）                                                                                                                                                               |
-| `onFail`（`ignore` / `warn` / `error` / `download`） | 部分支持：用于驱动 `packageManager` 的不支持名称回退；其他情况会被解析/保留，但尚未生效（见第 2.3 节和 [延后 / 未来工作](#deferred--future-work)）                                         |
+| `version` 可选，使用 semver 范围语法 | 是。`runtime`：仅接受 semver，无效值遵循 `onFail`（第 2.4 节）。`packageManager`：宽松读取（无效范围按任意版本处理，并发出警告），严格写入 |
+| `onFail`（`ignore` / `warn` / `error` / `download`） | 部分支持：决定 `packageManager` 名称不受支持时的回退方式及 `runtime` 版本无效时的处理方式；其他情况下仅解析并保留，尚未执行对应操作（见第 2.3 节和[推迟的工作 / 后续工作](#deferred--future-work)） |
 | 数组 `onFail` 默认值（前者 `ignore`，最后者 `error`） | 支持                                                                                                                                                                                      |
 | `os` / `cpu` / `libc`                                 | 不在范围内（未来可能作为 doctor 检查）                                                                                                                                                    |
 | 完整性哈希                                            | 不属于该规范；`packageManager` 字段哈希仍然受支持                                                                                                                                         |
@@ -352,8 +374,8 @@ A small shared Rust helper (in `vp_shared`) will own "edit one field in package.
 `onFail` 会被解析、保留并校验（`vp env doctor` 会标记未知值），但本 PR 中**尚未实现**完整的行为矩阵。当前会与不会生效的内容如下：
 
 | 字段             | 当前的 `onFail` 行为                                                                                                                                                                                                                   |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `runtime`        | 不生效。受管模式始终会解析并下载（等同于 `download`）；无论 `onFail` 是什么，失败都会报错。第 2.3 节的矩阵属于未来工作。                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime` | 仅在 `devEngines.runtime.version` 无效时执行（第 2.4 节）。其他情况下，托管模式始终解析并下载（相当于 `download`），失败时无论 `onFail` 如何设置都会报错。第 2.3 节的矩阵属于后续工作。 |
 | `packageManager` | 仅在数组中没有任何条目命中受支持的包管理器时才生效：`ignore` / `warn` 会继续检测链，`error` / `download` 会失败。后续解析/下载失败时，不会再检查已选中（受支持）条目的 `onFail`。 |
 
 延后行为按优先级排序如下：

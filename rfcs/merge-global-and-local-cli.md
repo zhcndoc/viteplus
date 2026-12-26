@@ -57,36 +57,35 @@ packages/cli/
 └── snap-tests-global/        # 全局 CLI snap 测试
 ```
 
-### 全局安装目录（`~/.vite-plus/`）
+<a id="global-install-directory"></a>
 
-全局安装目录采用 wrapper package 模式。每个版本目录都将 `vite-plus` 声明为 npm 依赖，而不是直接提取其内部文件。
+### 全局安装目录
+
+`<BIN>` 中的启动器会跟随 `<DATA>/current` 链接。有关这两个根目录，请参阅[目录布局](./directory-layout.md#category-mapping)。
 
 这将 `vp` 二进制与 vite-plus 的内部文件布局解耦。
 
 ```
-~/.vite-plus/
-├── bin/
-│   └── vp                            # 指向 current/bin/vp 的符号链接
-├── current -> <version>/             # 指向活动版本的符号链接
+<DATA>/
+├── current -> <version>/             # Symlink to active version
 ├── <version>/
 │   ├── bin/
-│   │   ├── vp                        # Rust 二进制（来自 CLI 平台包）
-│   │   └── vp-install-lock.yaml      # 发布时附带的安装锁文件
-│   ├── package.json                  # Wrapper：{ "dependencies": { "vite-plus": "<version>" } }
-│   ├── pnpm-lock.yaml                # 从 bin/vp-install-lock.yaml 恢复的工作副本
+│   │   ├── vp                        # Rust binary (from CLI platform package)
+│   │   └── vp-install-lock.yaml      # Published installation lockfile
+│   ├── package.json                  # Wrapper: { "dependencies": { "vite-plus": "<version>" } }
+│   ├── pnpm-lock.yaml                # Working copy restored from bin/vp-install-lock.yaml
 │   └── node_modules/
-│       ├── vite-plus/                # 作为 npm 依赖安装
-│       │   ├── dist/bin.js           # JS 入口点（由 Rust 二进制找到）
-│       │   ├── dist/global/          # 打包后的全局命令
-│       │   ├── binding/              # NAPI 加载器
-│       │   ├── templates/            # 项目模板
-│       │   ├── rules/                # Oxlint 规则
-│       │   └── package.json          # 真正的 vite-plus package.json
-│       ├── @voidzero-dev/            # 平台包（通过 optionalDeps）
-│       │   └── vite-plus-<platform>/ # 包含 .node NAPI 二进制
+│       ├── vite-plus/                # Installed as npm dependency
+│       │   ├── dist/bin.js           # JS entry point (found by Rust binary)
+│       │   ├── dist/global/          # Bundled global commands
+│       │   ├── binding/              # NAPI loader
+│       │   ├── templates/            # Project templates
+│       │   ├── rules/                # Oxlint rules
+│       │   └── package.json          # Real vite-plus package.json
+│       ├── @voidzero-dev/            # Platform package (via optionalDeps)
+│       │   └── vite-plus-<platform>/ # Contains .node NAPI binary
 │       └── [other transitive deps]
-├── env, env.fish, env.ps1            # Shell PATH 配置
-└── packages/                         # 全局安装的包（vp install -g）
+└── packages/                         # Globally installed packages (vp install -g)
 ```
 
 **安装流程：**
@@ -165,16 +164,7 @@ flowchart TD
 
 ### 全局 scripts_dir 解析（Rust）
 
-`vp` 二进制会根据自身位置自动检测 JS scripts 目录：
-
-```rust
-// 根据二进制位置自动检测
-// ~/.vite-plus/<version>/bin/vp -> ~/.vite-plus/<version>/node_modules/vite-plus/dist/
-let exe_path = std::env::current_exe()?;
-let bin_dir = exe_path.parent()?;           // ~/.vite-plus/<version>/bin/
-let version_dir = bin_dir.parent()?;        // ~/.vite-plus/<version>/
-let scripts_dir = version_dir.join("node_modules").join("vite-plus").join("dist");
-```
+对于托管的全局安装，[JavaScript 执行器](../crates/vp_global_cli/src/js_executor.rs)可以根据正在运行的二进制文件 `<DATA>/<version>/bin/vp` 推导出 `<DATA>/<version>/node_modules/vite-plus/dist/`。这样即使 `current` 在升级期间发生变化，JavaScript 包也能与正在运行的二进制文件保持配套。
 
 ### 本地 vite-plus 解析（Rust）
 
@@ -231,7 +221,7 @@ if (command === 'create') {
    - 将 `MAIN_PACKAGE_NAME` 从 `vite-plus-cli` 修改为 `vite-plus`
    - 脚本目录解析：`version_dir/node_modules/vite-plus/dist/`
 
-4. **已重构全局安装目录**（`~/.vite-plus/<version>/`）：
+4. **重构后的全局安装目录**（`<DATA>/<version>/`）：
    - 包装器 `package.json` 声明 `vite-plus` 为依赖
    - `vite-plus` 由 npm 安装到 `node_modules/` 中（而不是从 tarball 解压）
    - `.node` NAPI 二进制通过 npm `optionalDependencies` 安装（不再手动复制）

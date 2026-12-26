@@ -3,13 +3,12 @@
 //! This module contains all the CLI-related code.
 //! It handles argument parsing, command dispatching, and orchestration of the task execution.
 
-mod app_target;
+mod dev_note;
 mod execution;
 mod handler;
 mod help;
 mod lifecycle_env;
 mod resolver;
-mod script_note;
 mod types;
 
 use std::{borrow::Cow, env, ffi::OsStr, sync::Arc};
@@ -20,10 +19,12 @@ pub(crate) use execution::resolve_and_capture_output;
 // Re-exports for lib.rs and check/mod.rs
 pub use resolver::SubcommandResolver;
 pub use types::{
-    BoxedResolverFn, CliOptions, ResolveCommandResult, SynthesizableSubcommand, ToolchainArgs,
-    ViteConfigResolverFn,
+    BoxedResolverFn, CliOptions, InProcessCommand, Outcome, ResolveCommandResult,
+    SynthesizableSubcommand, ToolchainArgs, ViteConfigResolverFn,
 };
 pub(crate) use types::{CapturedCommandOutput, EnvMap};
+use vp_app_target::AppTarget;
+use vp_cli_help::script_note;
 use vp_error::Error;
 pub use vp_shared::init_tracing;
 use vp_shared::{PrependOptions, env_vars, prepend_tools_to_path_env};
@@ -45,21 +46,49 @@ use self::{
 /// Execute a synthesizable subcommand directly (not through vite-task Session).
 /// No caching, no task graph, no dependency resolution.
 async fn execute_direct_subcommand(
-    subcommand: SynthesizableSubcommand,
-    cwd: &AbsolutePathBuf,
+    mut subcommand: SynthesizableSubcommand,
+    raw_args: &[String],
+    raw_subcommand: Option<&str>,
+    cwd: AbsolutePathBuf,
     options: Option<CliOptions>,
     explicit_chdir: bool,
-) -> Result<ExitStatus, Error> {
+) -> Result<Outcome, Error> {
+    // Vite receives a leading `--` unchanged. Restore it before target
+    // selection, so the selection sees the same arguments as the global CLI.
+    if let SynthesizableSubcommand::Dev { args } | SynthesizableSubcommand::Build { args } =
+        &mut subcommand
+    {
+        vp_shared::restore_leading_arg_separator(raw_args, args);
+    }
+
+    // A bare dev command gets a single note after selecting its package.
+    // Other built-ins keep their script note in the invocation directory.
+    let bare_command = subcommand.bare_app_command();
+    let bare_dev = bare_command == Some("dev");
+    if !bare_dev {
+        script_note::print(raw_subcommand, &cwd);
+    }
+
     // A bare app command at a workspace root resolves its target first
     // (defaultPackage, package listing); the command then runs as if invoked
-    // in the resolved directory (rfcs/cwd-flag.md).
-    let (target, workspace_root_hint) =
-        app_target::resolve_app_target(&subcommand, cwd, explicit_chdir)?;
-    let retargeted = matches!(&target, app_target::AppTarget::Dir(_));
-    let cwd = match &target {
-        app_target::AppTarget::Exit(status) => return Ok(*status),
-        app_target::AppTarget::Dir(dir) => dir,
-        app_target::AppTarget::CurrentDir => cwd,
+    // in the resolved directory (rfcs/cwd-flag.md). An explicit `-C`,
+    // including a directory that the global CLI already selected, skips this.
+    let target = match bare_command.filter(|_| !explicit_chdir) {
+        Some(command) => vp_app_target::resolve_app_target(command, &cwd)?,
+        None => AppTarget::CurrentDir(None),
+    };
+    let (cwd, workspace_root_hint, retargeted) = match target {
+        AppTarget::Exit(code) => return Ok(Outcome::Exit(ExitStatus(code))),
+        AppTarget::Dir(dir) => (dir, None, true),
+        AppTarget::CurrentDir(workspace_root) => (cwd, workspace_root, false),
+    };
+    let cwd = &cwd;
+    // Older global CLIs pass an empty spelling after handling the note.
+    let note = if bare_dev && raw_subcommand == Some("dev") {
+        let invocation_dir = options.as_ref().and_then(|opts| opts.invocation_dir.as_deref());
+        dev_note::resolve(cwd, invocation_dir)
+    } else {
+        None
     };
 
     // The resolver hands back the workspace root it already found whenever the
@@ -71,6 +100,7 @@ async fn execute_direct_subcommand(
     };
     let workspace_path: Arc<AbsolutePath> = workspace_root.path.into();
 
+    let in_process_dev = options.as_ref().is_some_and(|options| options.in_process_dev);
     let resolver = if let Some(options) = options {
         SubcommandResolver::new(Arc::clone(&workspace_path)).with_cli_options(options)
     } else {
@@ -121,7 +151,8 @@ async fn execute_direct_subcommand(
                 &envs,
                 cwd,
             )
-            .await;
+            .await
+            .map(Outcome::Exit);
         }
         other => {
             if should_suppress_subcommand_stdout(&other) {
@@ -145,12 +176,13 @@ async fn execute_direct_subcommand(
                 )
                 .await?
             } else {
-                resolve_and_execute(&resolver, other, &envs, cwd).await?
+                return resolve_and_execute(&resolver, other, &envs, cwd, in_process_dev, note)
+                    .await;
             }
         }
     };
 
-    Ok(status)
+    Ok(Outcome::Exit(status))
 }
 
 fn try_prepend_to_env_path(
@@ -210,7 +242,7 @@ async fn envs_with_explicit_package_manager_path(
         return Ok(envs);
     };
 
-    let (install_dir, _, _) = match vp_pm_cli::download_package_manager_for_cwd(
+    let manager = match vp_pm_cli::managed_for_local_cli(
         cwd,
         resolution.package_manager_type,
         &resolution.version,
@@ -218,7 +250,9 @@ async fn envs_with_explicit_package_manager_path(
     )
     .await
     {
-        Ok(result) => result,
+        Ok(Some(manager)) => manager,
+        // A system package manager is already on PATH.
+        Ok(None) => return Ok(envs),
         // A missing package manager has other causes, such as no network or an
         // unknown version. The command still runs from PATH, so those causes
         // stay a debug log. An integrity failure is different. If vp hides it,
@@ -233,7 +267,68 @@ async fn envs_with_explicit_package_manager_path(
         }
     };
 
-    Ok(prepend_to_env_path(&envs, &install_dir.join("bin")))
+    Ok(prepend_to_env_path(&envs, &manager.get_bin_prefix()))
+}
+
+/// A system package manager is already on PATH. Moving its directory to the front would also
+/// promote the other tools in it, such as a second `node`.
+pub(crate) fn package_manager_prepend(pm: &vp_pm_cli::PackageManager) -> PrependOptions {
+    PrependOptions { dedupe_anywhere: !pm.is_managed() }
+}
+
+/// Vite+ runtime and layout environment variables passed through to cached tasks
+/// without fingerprinting.
+///
+/// Explicitly excludes runner-only and secret-bearing variables such as
+/// `VP_REMOTE_CACHE*`, `VP_RUN*`, and one-shot handoff markers like
+/// `VP_RAW_SUBCOMMAND` and `VP_DUMP_DIRS`.
+///
+/// Review this list whenever a variable is added to `vp_shared::env_vars`; see
+/// the "Adding a new variable" section in that module's docs.
+fn vp_untracked_env_vars() -> Vec<Str> {
+    [
+        env_vars::VP_HOME,
+        env_vars::VP_BIN_DIR,
+        env_vars::VP_DATA_DIR,
+        env_vars::VP_CACHE_DIR,
+        env_vars::VP_LOG,
+        env_vars::VP_NODE_DIST_MIRROR,
+        env_vars::VP_PM_REGISTRY,
+        env_vars::VP_NODE_SKIP_SIGNATURE_VERIFY,
+        env_vars::VP_NODE_VERSION,
+        env_vars::VP_SKIP_STATIC_CONFIG,
+        env_vars::VP_PACKAGE_MANAGER,
+        env_vars::VP_NPM_VERSION,
+        env_vars::VP_PNPM_VERSION,
+        env_vars::VP_YARN_VERSION,
+        env_vars::VP_BUN_VERSION,
+        env_vars::VP_NODE_MANAGER,
+        env_vars::VP_PM_MANAGER,
+        env_vars::VP_NPM_MANAGER,
+        env_vars::VP_PNPM_MANAGER,
+        env_vars::VP_YARN_MANAGER,
+        env_vars::VP_BUN_MANAGER,
+        env_vars::VP_ENV_FORBIDDEN,
+        env_vars::VP_DEBUG_SHIM,
+        env_vars::VP_SHELL,
+        env_vars::VP_GLOBAL_CLI_JS_SCRIPTS_DIR,
+        env_vars::VP_BYPASS,
+        env_vars::VP_PATH_INJECTED_TOOLS,
+        env_vars::VP_ACTIVE_NODE,
+        env_vars::VP_EMIT_MILESTONES,
+        env_vars::VP_CLI_BIN,
+        env_vars::VP_CLI_LAUNCHER,
+        env_vars::VP_GLOBAL_VERSION,
+        env_vars::VP_USER_AGENT,
+        env_vars::VP_DOWNLOAD_TIMEOUT,
+        env_vars::VP_INSECURE_TLS,
+        env_vars::VP_TRAMPOLINE_PATH,
+        "VP_VERSION",
+        "VP_NO_UPDATE_CHECK",
+    ]
+    .into_iter()
+    .map(Str::from)
+    .collect()
 }
 
 /// Execute a vite-task command (run, cache) through Session.
@@ -266,10 +361,10 @@ async fn execute_vite_task_command(
     let mut config_loader = VitePlusConfigLoader::new(resolve_vite_config_fn);
 
     // Update PATH to include package manager bin directory BEFORE session init
-    match vp_pm_cli::PackageManager::builder(&cwd).build().await {
+    match vp_pm_cli::PackageManager::builder(&cwd).for_local_cli().build().await {
         Ok(pm) => {
             let bin_prefix = pm.get_bin_prefix();
-            prepend_tools_to_path_env(&bin_prefix, &pm.bin_names(), PrependOptions::default())?;
+            prepend_tools_to_path_env(&bin_prefix, &pm.bin_names(), package_manager_prepend(&pm))?;
 
             // Stamp the package-manager lifecycle env (`npm_execpath`,
             // `npm_config_user_agent`) like pnpm/npm/yarn would, so child
@@ -288,6 +383,8 @@ async fn execute_vite_task_command(
         command_handler: &mut command_handler,
         user_config_loader: &mut config_loader,
         program_name: Str::from("vp"),
+        extra_untracked_env: vp_untracked_env_vars(),
+        remote_cache_tls: Arc::new(remote_cache_tls),
     })?;
 
     // Main execution (consumes session). vite-task prints any errors itself
@@ -295,6 +392,26 @@ async fn execute_vite_task_command(
     let status = session.main(command).await;
 
     Ok(status)
+}
+
+/// Remote cache requests trust the same certificates as vp's other requests.
+/// vt asks only when it creates its first remote cache client.
+fn remote_cache_tls() -> vt::remote_cache::TlsConfig {
+    // A CA variable or proxy that breaks vp's client usually breaks vt's client
+    // too, and vt reports only that the build failed. vp's error names the
+    // cause. vt calls this function once, so the warning prints once.
+    if let Err(err) = vp_shared::shared_http_client() {
+        vp_shared::output::warn(&format!("remote cache: {err}"));
+    }
+    let tls = vp_shared::shared_tls_settings();
+    let roots = match tls.roots {
+        vp_shared::TlsRoots::System { extra } => vt::remote_cache::TlsRoots::System { extra },
+        vp_shared::TlsRoots::Only(roots) => vt::remote_cache::TlsRoots::Only(roots),
+    };
+    vt::remote_cache::TlsConfig {
+        roots,
+        danger_accept_invalid_certs: tls.danger_accept_invalid_certs,
+    }
 }
 
 fn execute_toolchain_command(
@@ -372,13 +489,14 @@ fn print_toolchain_why_hint(options: Option<&CliOptions>, packages: &[String]) {
 /// * `options` - Optional CLI options with resolver functions
 /// * `args` - Optional CLI arguments. If None, uses env::args(). This allows NAPI bindings
 ///            to pass process.argv.slice(2) to avoid including node binary and script path.
-#[tracing::instrument(skip(options))]
+// Args can carry tokens or one-time passwords, so the span omits them.
+#[tracing::instrument(skip(options, args))]
 pub async fn main(
     cwd: AbsolutePathBuf,
     options: Option<CliOptions>,
     args: Option<Vec<String>>,
     explicit_chdir: bool,
-) -> Result<ExitStatus, Error> {
+) -> Result<Outcome, Error> {
     let raw_args: Vec<String> = args.unwrap_or_else(|| env::args().skip(1).collect());
     // The global CLI resolves aliases to their canonical names before
     // delegating, so prefer the original spelling it forwards. A direct local
@@ -388,29 +506,46 @@ pub async fn main(
     let args_vec = normalize_help_args(raw_args);
     if should_print_help(&args_vec) {
         print_help();
-        return Ok(ExitStatus::SUCCESS);
+        return Ok(Outcome::Exit(ExitStatus::SUCCESS));
     }
 
     let args_with_program = std::iter::once("vp".to_string()).chain(args_vec.iter().cloned());
     let cli_args = match CLIArgs::try_parse_from(args_with_program) {
         Ok(args) => args,
-        Err(err) => return handle_cli_parse_error(err),
+        Err(err) => {
+            // `bin.ts` already applied `-C` to `cwd` and removed it from `args_vec`.
+            let chdir = explicit_chdir.then(|| cwd.as_path().to_string_lossy());
+            return handle_cli_parse_error(err, &args_vec, &cwd, chdir.as_deref())
+                .map(Outcome::Exit);
+        }
     };
 
     match cli_args {
-        CLIArgs::Synthesizable(subcmd) => {
-            // Only the built-ins can be mistaken for a script. `run`/`cache`
-            // below are the script path itself; `install` and friends
-            // legitimately trigger a project's `install` lifecycle scripts
-            // through the package manager, so redirecting those to `vpr` would
-            // be wrong; and `exec` names a binary rather than a task.
-            script_note::print(raw_subcommand.as_deref(), &cwd);
-            execute_direct_subcommand(subcmd, &cwd, options, explicit_chdir).await
+        CLIArgs::Synthesizable(mut subcmd) => {
+            if let SynthesizableSubcommand::Preview { args } = &mut subcmd {
+                vp_shared::restore_preview_separator(&args_vec, args, raw_subcommand.as_deref());
+            }
+            // Only built-ins can be mistaken for a package script.
+            execute_direct_subcommand(
+                subcmd,
+                &args_vec,
+                raw_subcommand.as_deref(),
+                cwd,
+                options,
+                explicit_chdir,
+            )
+            .await
         }
-        CLIArgs::ViteTask(command) => execute_vite_task_command(command, cwd, options).await,
-        CLIArgs::PackageManager(pm) => execute_pm_command(pm, &cwd, options.as_ref()).await,
-        CLIArgs::Exec(exec_args) => crate::exec::execute(exec_args, &cwd).await,
-        CLIArgs::Toolchain(args) => execute_toolchain_command(args, options.as_ref()),
+        CLIArgs::ViteTask(command) => {
+            execute_vite_task_command(command, cwd, options).await.map(Outcome::Exit)
+        }
+        CLIArgs::PackageManager(pm) => {
+            execute_pm_command(pm, &cwd, options.as_ref()).await.map(Outcome::Exit)
+        }
+        CLIArgs::Exec(exec_args) => crate::exec::execute(exec_args, &cwd).await.map(Outcome::Exit),
+        CLIArgs::Toolchain(args) => {
+            execute_toolchain_command(args, options.as_ref()).map(Outcome::Exit)
+        }
     }
 }
 
@@ -431,7 +566,7 @@ async fn execute_pm_command(
             vp_shared::documentation_url("/guide/")
         )));
     }
-    let result = match vp_pm_cli::dispatch_with_metadata(cwd, command).await {
+    let result = match vp_pm_cli::dispatch_for_local_cli(cwd, command).await {
         Ok(result) => result,
         // Render `UserMessage` cleanly (no `error:` prefix) and exit non-zero —
         // matches the global CLI's `is_user_message()` branch in main.rs so the
@@ -570,7 +705,9 @@ mod tests {
             SystemTime::now().duration_since(UNIX_EPOCH).expect("time should be valid").as_nanos();
         let temp_dir = std::env::temp_dir().join(format!("vite-plus-bad-hash-{suffix}"));
         let vp_home = temp_dir.join("vp-home");
-        fs::create_dir_all(&temp_dir).expect("temp dir should be created");
+        fs::create_dir_all(&vp_home).expect("VP_HOME should be created");
+        // A global install in managed mode lets the local CLI use its package managers.
+        fs::write(vp_home.join("config.json"), "{}").expect("config should be written");
 
         let expected_hash = format!("sha512.{}", "0".repeat(128));
         fs::write(
@@ -598,7 +735,7 @@ mod tests {
         vp_shared::EnvConfig::with_vars_async(
             [
                 (vp_shared::env_vars::VP_HOME, vp_home.as_os_str()),
-                ("NPM_CONFIG_REGISTRY", std::ffi::OsStr::new(&registry)),
+                (vp_shared::env_vars::VP_PM_REGISTRY, std::ffi::OsStr::new(&registry)),
             ],
             |_| async {
                 let result = envs_with_explicit_package_manager_path(&cwd, envs).await;

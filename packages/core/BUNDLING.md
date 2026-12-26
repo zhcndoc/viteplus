@@ -83,7 +83,7 @@ This is the most complex step, using the upstream `vite-rolldown.config` with mo
 
 **Process**:
 
-1. Bundle `tsdown/dist/run.mjs` and `tsdown/dist/index.mjs` using Rolldown
+1. Bundle `tsdown/dist/run.mjs`, `tsdown/dist/index.mjs`, and `tsdown/dist/internal.mjs` using Rolldown
 2. Detect third-party CJS modules using `find-create-require.ts`
 3. Bundle detected CJS dependencies using `build-cjs-deps.ts`
 4. Bundle type declarations using `rolldown-plugin-dts`
@@ -97,8 +97,8 @@ This is the most complex step, using the upstream `vite-rolldown.config` with mo
 
 **Updates**:
 
-- `peerDependencies` - Merged from rolldown-plugin-dts, tsdown and vite (minus bundled packages)
-- `peerDependenciesMeta` - Merged from rolldown-plugin-dts, tsdown and vite (minus bundled packages)
+- `peerDependencies` - Merged from rolldown-plugin-dts, tsdown and vite (minus bundled packages and `tsrs`, which is a core `dependency`)
+- `peerDependenciesMeta` - Merged from rolldown-plugin-dts, tsdown and vite (minus bundled packages and `tsrs`)
 - `bundledVersions` - Records vite, rolldown, and tsdown versions
 
 ---
@@ -233,7 +233,6 @@ dist/
 │   ├── config.mjs
 │   ├── experimental-index.mjs
 │   ├── filter-index.mjs
-│   ├── parallel-plugin.mjs
 │   ├── parse-ast-index.mjs
 │   ├── plugins-index.mjs
 │   └── ...
@@ -270,13 +269,13 @@ dist/
 | `./client`                      | types: `./dist/vite/client.d.ts`         | Client ambient types    |
 | `./dist/client/*`               | `./dist/vite/client/*`                   | Client runtime files    |
 | `./internal`                    | `./dist/vite/node/internal.js`           | Internal Vite APIs      |
-| `./lib`                         | `./dist/tsdown/index.js`                 | Tsdown library          |
+| `./pack`                        | `./dist/tsdown/index.js`                 | Tsdown library          |
+| `./pack/internal`               | `./dist/tsdown/internal.js`              | Internal tsdown APIs    |
 | `./module-runner`               | `./dist/vite/node/module-runner.js`      | Vite module runner      |
 | `./rolldown`                    | `./dist/rolldown/index.mjs`              | Rolldown main entry     |
 | `./rolldown/config`             | `./dist/rolldown/config.mjs`             | Rolldown config helpers |
 | `./rolldown/experimental`       | `./dist/rolldown/experimental-index.mjs` | Experimental features   |
 | `./rolldown/filter`             | `./dist/rolldown/filter-index.mjs`       | Filter utilities        |
-| `./rolldown/parallelPlugin`     | `./dist/rolldown/parallel-plugin.mjs`    | Parallel plugin support |
 | `./rolldown/parseAst`           | `./dist/rolldown/parse-ast-index.mjs`    | AST parsing             |
 | `./rolldown/plugins`            | `./dist/rolldown/plugins-index.mjs`      | Built-in plugins        |
 | `./rolldown/pluginutils`        | `./dist/pluginutils/index.js`            | Plugin utilities        |
@@ -359,6 +358,7 @@ RELEASE_BUILD=1 pnpm -C packages/core build
    assertViteConfigPatched()      Validate prepared Vite source before bundling
 1. bundleRolldownPluginutils()    Copy pre-built dist
 2. bundleRolldown()               Copy + rewrite module specifiers
+   traceRolldownModules()         Find the packages in the copied dist for LICENSE
 3. buildVite()                    Full Rolldown build with transforms
    ├── Apply RewriteImportsPlugin     Build-time import rewriting
    ├── Apply rewrite-static-paths     Fix VITE_PACKAGE_DIR constants
@@ -368,6 +368,8 @@ RELEASE_BUILD=1 pnpm -C packages/core build
    ├── Bundle tsdown with Rolldown    Find CJS modules
    ├── buildCjsDeps()                 Bundle detected CJS deps
    └── Bundle types with dts plugin   Generate declarations
+   generateLicenseFile()          List the packages that own the bundled modules,
+                                  and the packages that tsdown and Rolldown inline
 5. mergePackageJson()             Merge metadata + record versions
 ```
 

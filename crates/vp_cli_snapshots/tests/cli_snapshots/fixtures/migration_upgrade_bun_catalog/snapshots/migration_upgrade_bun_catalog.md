@@ -1,23 +1,33 @@
-# 迁移_升级_bun_目录
+# migration_upgrade_bun_catalog
 
 ## `vp migrate --no-interactive`
 
-现有的 bun Vite+ catalog 工作区针对 bun#8406 增加了直接的 vite 依赖边（bun 仅在工作区内解析 catalog:）
+existing bun Vite+ catalog WORKSPACE gains a direct vite edge for bun#8406 (bun resolves catalog: only inside a workspace)
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 更新为 Vite+ <version>
+◇ Updated . to Vite+ <version>
 • Node <version>  bun <version>
-• 依赖项：
+• Dependencies:
     vite-plus  0.1.20 → <version>
     vite              → <version>
-• 已配置包管理器设置
+• Package manager settings configured
+```
+
+## `vp migrate --no-interactive`
+
+the second migration finds the workspace up to date
+
+```
+VITE+ - The Unified Toolchain for the Web
+
+This project is already using Vite+! Happy coding!
 ```
 
 ## `vpt print-file package.json`
 
-直接的 vite 条目是 catalog：（通过 bun catalog 解析），而不是具体的别名
+the direct Vite dependency and its override use the catalog, and the PostCSS pin survives both runs
 
 ```
 {
@@ -30,7 +40,10 @@ VITE+ - Web 的统一工具链
     "vite-plus": "catalog:"
   },
   "overrides": {
-    "vite": "catalog:"
+    "vite": {
+      ".": "catalog:",
+      "postcss": "8.5.32"
+    }
   },
   "devEngines": {
     "packageManager": {

@@ -1,23 +1,36 @@
-# 迁移_bunfig_内联数组
+# migration_bunfig_inline_array
 
 ## `vp migrate --no-interactive`
 
-迁移会保留现有 bunfig.toml 中的内联数组
-
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移到 Vite+ <version>
+● Formatting code...
+● Code formatted
+◇ Migrated . to Vite+ <version>
 • Node <version>  bun <version>
-• 已应用 2 项配置更新
+✓ Dependencies installed in <duration>
+• 2 config updates applied
 ```
 
-## `vpt print-file bunfig.toml`
+## `vpt grep-file bunfig.toml '"@zerobyte/*"'`
 
-检查 Bun 配置未发生变化
+keeps the project's own entry
 
 ```
-[install]
-minimumReleaseAge = 259200
-minimumReleaseAgeExcludes = ["@zerobyte/*"]
+bunfig.toml: found "\"@zerobyte/*\""
+```
+
+## `vpt grep-file bunfig.toml '"@oxlint/binding-linux-x64-gnu"'`
+
+Bun matches exact names only
+
+```
+bunfig.toml: found "\"@oxlint/binding-linux-x64-gnu\""
+```
+
+## `vpt stat-file node_modules/vite-plus/package.json --assert file`
+
+```
+node_modules/vite-plus/package.json: file
 ```

@@ -1,10 +1,10 @@
 # 持续集成
 
-你可以使用 `voidzero-dev/setup-vp` 在 CI 环境中使用 Vite+。
+在 CI 中使用 `voidzero-dev/setup-vp` 安装 Vite+。[Cloudflare Workers Builds](#cloudflare-workers-builds) 已包含全局 `vp` CLI。
 
 ## 概述
 
-[`voidzero-dev/setup-vp`](https://github.com/voidzero-dev/setup-vp) 为 GitHub Actions、GitLab CI/CD 和 Azure Pipelines 提供集成。三者都会安装 Vite+，可以选择项目的 Node.js 版本，也可以安装项目依赖。GitHub Action 和 Azure Pipelines 模板还可以自动缓存包管理器数据。GitLab CI/CD 使用作业自身的缓存配置，并要求先提供 Node.js 才能启动设置运行时。
+[`voidzero-dev/setup-vp`](https://github.com/voidzero-dev/setup-vp) 为 GitHub Actions、GitLab CI/CD、Azure Pipelines 和 CircleCI 提供集成。四者都能安装 Vite+、选择项目的 Node.js 版本和安装项目依赖。GitHub Action、Azure Pipelines 模板和 CircleCI orb 还能自动缓存包管理器数据。GitLab CI/CD 使用作业原生的缓存配置。GitLab CI/CD 和 CircleCI 需要 Node.js 来启动设置运行时。
 
 ## setup-vp 版本管理
 
@@ -20,7 +20,7 @@ Vite+ 安装器默认使用仓库 [`.node-version`](https://github.com/voidzero-
 
 未指定版本、禁用了 Node.js 管理，或所选版本不兼容时，安装过程会使用嵌入的默认版本。旧版安装器会保留原有行为。自动发现项目版本不会创建会话覆盖，因此后续命令仍会按目录正常选择版本。
 
-集成会自动处理这些安装器变量。在 GitHub Actions 和 GitLab CI/CD 中配置 `node-version` 或 `node-version-file`；在 Azure Pipelines 中配置 `nodeVersion` 或 `nodeVersionFile`。完整输入列表请参阅 [`setup-vp` 文档](https://github.com/voidzero-dev/setup-vp#inputs)。
+这些集成会自动处理相关安装器变量。在 GitHub Actions、GitLab CI/CD 和 CircleCI 中配置 `node-version` 或 `node-version-file`，在 Azure Pipelines 中则配置 `nodeVersion` 或 `nodeVersionFile`。完整的输入参数参考请参见 [`setup-vp` 文档](https://github.com/voidzero-dev/setup-vp#inputs)。
 
 ## GitHub Actions
 
@@ -38,8 +38,10 @@ GitHub Action 会设置 Vite+、所需的 Node.js 版本和包管理器。这意
 
 `setup-vp` 默认运行 `vp install`。如果将 `run-install: false`，请确保在运行其他命令前添加 `vp install` 步骤。设置 `cache: true` 后，`setup-vp` 会自动为你处理依赖缓存。
 
+锁文件发生变化后，GitHub Actions 恢复旧 pnpm 存储时，`setup-vp` 可以先移除未使用的包，再保存新缓存。这需要 pnpm `12.16.0` 或更高版本，且须使用项目外的存储执行未经筛选的完整安装。设置 `cache-prune: false` 可跳过清理。所有要求参见[清理 pnpm 存储](https://github.com/voidzero-dev/setup-vp#prune-the-pnpm-store)。
+
 ::: tip
-`setup-vp` 会缓存包管理器数据。要在 CI 运行之间复用 Vite Task 结果，请添加单独的 [Vite Task 的 GitHub Actions 缓存](/guide/github-actions-cache)。
+`setup-vp` 缓存包管理器数据。若要在多次 CI 运行间复用 Vite Task 的结果，请参见 [GitHub Actions 缓存](/guide/github-actions-cache)或[远程缓存](/guide/remote-caching)。
 :::
 
 ## GitLab CI/CD
@@ -104,6 +106,55 @@ Azure Pipelines 模板支持 Microsoft 托管的 Linux、macOS 和 Windows 代�
 
 如需高级配置和完整的参数参考，请参阅 [`setup-vp` Azure Pipelines 文档](https://github.com/voidzero-dev/setup-vp#azure-pipelines)。
 
+## CircleCI
+
+请在 CircleCI 配置中使用 `setup-vp` 的 [URL orb](https://circleci.com/docs/orbs/use/managing-url-orbs-allow-lists/)。请组织管理员允许 URL orb 前缀 `https://raw.githubusercontent.com/voidzero-dev/setup-vp/`，再将 orb URL 和 `setup-ref` 设为相同的发行标签或提交 SHA：
+
+```yaml [.circleci/config.yml]
+version: 2.1
+
+orbs:
+  setup-vp: https://raw.githubusercontent.com/voidzero-dev/setup-vp/<setup-vp-version>/circleci/setup-vp.yml
+
+jobs:
+  test:
+    docker:
+      - image: cimg/node:24.11
+    steps:
+      - checkout
+      - setup-vp/setup:
+          setup-ref: <setup-vp-version>
+          node-version: 24.x
+          cache: true
+      - run: vp check
+      - run: vp test
+      - run: vp build
+
+workflows:
+  test:
+    jobs: [test]
+```
+
+CircleCI orb 与 GitHub Action 有以下区别：
+
+- orb 需要 Node.js 来启动设置运行时。可以像上面那样使用 Node.js 镜像，或在作业中另行提供 Node.js。使用 `node-version` 或 `node-version-file`，通过 `vp env use` 选择受管理的项目运行时。
+- 设置 `cache: true` 后，`restore_cache` 和 `save_cache` 会缓存包管理器数据。
+- 在 CircleCI Cloud 上使用 Linux 或 macOS 执行器，要求有 Bash 以及 `curl` 或 `wget`。
+
+高级配置和完整参数参考请参见 [`setup-vp` 的 CircleCI 文档](https://github.com/voidzero-dev/setup-vp#circleci)。
+
+## Cloudflare Workers Builds
+
+可以在 Worker 的构建、部署和预览命令中直接使用 `vp`。如果项目定义了 `build` 脚本或任务，请在 [**Settings > Build**](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#build-settings) 下将 **Build command** 设为 [`vp run build`](/guide/run#built-in-commands-vs-scripts)。
+
+例如，如果 `build` 脚本是 `vp check && vp test run && vp build`，`vp run build` 会执行全部三个步骤。[`vp build`](/guide/build) 只运行 Vite 生产构建。
+
+Cloudflare 会在构建前自动安装依赖。若要改用 [`vp install`](/guide/package-management/install)，请将构建变量 `SKIP_DEPENDENCY_INSTALL` 设为 `1` 以[禁用自动安装](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/#skip-dependency-install)。如果项目已提交锁文件，请使用下面的 **Build command**。
+
+```bash
+vp install --frozen-lockfile && vp run build
+```
+
 ## 自动更新版本
 
 Dependabot 和 Renovate 可以更新 GitHub Actions 工作流中的确切版本。
@@ -129,7 +180,7 @@ Dependabot 每周检查 `.github/workflows` 中的 `uses:` 条目。
 - uses: voidzero-dev/setup-vp@<commit-sha> # <setup-vp-version>
 ```
 
-这些设置仅适用于 GitHub Actions 工作流。对于 GitLab CI/CD 和 Azure Pipelines，请同时更新两个版本值。
+这些设置只适用于 GitHub Actions 工作流。对于 GitLab CI/CD、Azure Pipelines 和 CircleCI，请同时更新两个版本值。
 
 ## 简化现有工作流
 
@@ -164,3 +215,41 @@ Dependabot 每周检查 `.github/workflows` 中的 `uses:` 条目。
 - run: vp check
 - run: vp test
 ```
+
+## 使用私有注册表运行离线 CI {#offline-ci-with-a-private-registry}
+
+在无法访问公共互联网的环境中，也可以通过 Verdaccio 等私有 npm 注册表安装[项目本地 CLI](/guide/local-cli)。如果已经安装了 Node.js，就无须设置 Node.js 下载镜像。如果还需要 `vp env`，请参见[从私有镜像安装](/guide/global-cli#install-from-private-mirrors)。
+
+在项目的 `.npmrc` 中设置注册表。请将示例 URL 替换为你自己的地址。
+
+```ini [.npmrc]
+registry=https://npm.corp.example/
+```
+
+如果手动镜像软件包，请运行 `pnpm list --lockfile-only --depth Infinity --json` 列出项目锁定的依赖。请包含开发依赖，并根据 `pnpm-lock.yaml` 中的 `os`、`cpu` 和 `libc` 字段选择适用于当前平台的可选原生包。
+
+::: tip 阻止下载包管理器
+使用 `vite-plus` 的 `1.6.x` 和 `1.7.x` 版本时，请在运行 `vp` 前设置 `VP_ENV_FORBIDDEN=1`，以免下载项目固定的包管理器。在 PowerShell 中，请在执行下方命令的同一会话中设置。
+
+```powershell
+$env:VP_ENV_FORBIDDEN = '1'
+```
+
+此设置会禁用 Vite+ 对 Node.js 和包管理器的管理。请直接运行 `pnpm install`，因为在这些版本中，`vp install` 要求使用受管理的包管理器。
+
+从 `1.8.0` 开始，如果只使用项目本地 CLI，可以省略该变量。它会使用 `PATH` 上的包管理器。
+:::
+
+在 Windows 上，请在声明了 `vite-plus` 的包中运行这些命令，确保 `PATH` 上有项目固定的 pnpm，并已提交 `pnpm-lock.yaml`。
+
+```powershell
+pnpm install --frozen-lockfile
+.\node_modules\.bin\vp.cmd check
+.\node_modules\.bin\vp.cmd test
+```
+
+### 哪些命令可能访问网络？ {#which-commands-can-use-the-network}
+
+- `vp lint`、`vp fmt --check`、`vp check` 和 `vp test` 使用已安装的工具。请提前安装测试套件需要的测试环境、覆盖率提供程序或浏览器二进制文件。项目配置、插件和测试可能会自行发出请求。
+- `vp run` 可以从本地缓存重放任务。缓存未命中时，任务会运行自己的命令，可能访问网络。如果配置了远程缓存，也需要网络访问权限。
+- `vp install`、`vp add` 和 `vp dlx` 都可以获取软件包。`vp migrate` 可以安装依赖。使用 `vp create` 时，来源由模板决定。例如，`vite:application` 使用注册表中的 `create-vite@latest`，而 `vite:library` 从 GitHub 下载模板。

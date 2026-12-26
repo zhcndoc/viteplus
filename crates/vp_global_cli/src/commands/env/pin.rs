@@ -18,7 +18,7 @@ use vp_shared::output;
 use vt_path::AbsolutePathBuf;
 
 use super::{
-    config::{get_config_path, load_config, resolve_version_alias},
+    config::{get_config_path, load_config, resolve_project_version_source, resolve_version_alias},
     package_manager,
     spec::{EnvScope, EnvSpecs},
 };
@@ -98,8 +98,20 @@ pub async fn execute(
 }
 
 async fn show_package_manager_pin(cwd: &AbsolutePathBuf) -> Result<ExitStatus, Error> {
-    match resolve_package_manager_from_package_json(cwd)? {
-        Some(resolution) => {
+    match resolve_package_manager_from_package_json(cwd) {
+        Err(vp_error::Error::UnsupportedDeclaration(declaration)) => {
+            vp_shared::output::print_stdout_line(format_args!(
+                "Pinned package manager: {} (not managed by Vite+)",
+                declaration.declared
+            ));
+            vp_shared::output::print_stdout_line(format_args!(
+                "  Source: {} ({})",
+                declaration.package_json_path.as_path().display(),
+                declaration.field
+            ));
+        }
+        Err(error) => return Err(error.into()),
+        Ok(Some(resolution)) => {
             vp_shared::output::print_stdout_line(format_args!(
                 "Pinned package manager: {}@{}",
                 resolution.package_manager_type, resolution.version
@@ -110,7 +122,9 @@ async fn show_package_manager_pin(cwd: &AbsolutePathBuf) -> Result<ExitStatus, E
                 resolution.source
             ));
         }
-        None => vp_shared::output::print_stdout_line(format_args!("No package manager pinned.")),
+        Ok(None) => {
+            vp_shared::output::print_stdout_line(format_args!("No package manager pinned."));
+        }
     }
     Ok(ExitStatus::default())
 }
@@ -287,13 +301,8 @@ async fn do_pin(
                 ));
             }
             let pinned = pin_dev_engines(cwd, version, &resolved_version, was_alias, force).await?;
-            // .node-version still wins resolution, so warn that the devEngines pin
-            // is shadowed until it is removed
             if pinned && node_version_exists {
-                output::warn(&format!(
-                    "{NODE_VERSION_FILE} still takes precedence over devEngines.runtime. Remove \
-                     it with 'vp env unpin --target node-version' if devEngines should win."
-                ));
+                report_node_version_precedence(cwd, &resolved_version).await;
             }
             pinned
         }
@@ -335,18 +344,23 @@ async fn do_pin(
 /// Confirm overwriting an existing pin with a different version.
 ///
 /// Returns `false` when the pin is already at `resolved_version` or when the
-/// user declines the overwrite prompt (`force` skips the prompt only).
+/// user declines the overwrite prompt.
 fn confirm_overwrite_pin(
     source_label: &str,
     existing_version: &str,
     resolved_version: &str,
     force: bool,
 ) -> Result<bool, Error> {
+    let existing_version = if NodeProvider::is_exact_version(existing_version) {
+        existing_version.strip_prefix('v').unwrap_or(existing_version)
+    } else {
+        existing_version
+    };
     if existing_version == resolved_version {
         vp_shared::output::print_stdout_line(format_args!("Already pinned to {resolved_version}"));
         return Ok(false);
     }
-    if force {
+    if force || !vp_shared::is_stdin_terminal() {
         return Ok(true);
     }
 
@@ -356,6 +370,9 @@ fn confirm_overwrite_pin(
     vp_shared::output::print_stdout_line(format_args!(""));
     vp_shared::output::print_stdout(format_args!("Overwrite with {resolved_version}? (Y/n): "));
     std::io::stdout().flush()?;
+    if std::env::var(vp_shared::env_vars::VP_EMIT_MILESTONES).as_deref() == Ok("1") {
+        vt_pty_terminal_test_client::mark_milestone("confirm:env-pin:ready");
+    }
 
     let mut input = String::new();
     std::io::stdin().read_line(&mut input)?;
@@ -457,7 +474,7 @@ async fn pin_nvmrc_file(
         let existing = &content[span.clone()];
         if !confirm_overwrite_pin(
             ".nvmrc already exists with version",
-            existing.strip_prefix('v').unwrap_or(existing),
+            existing,
             resolved_version,
             force,
         )? {
@@ -511,6 +528,61 @@ async fn pin_dev_engines(
     ));
 
     Ok(true)
+}
+
+/// What `vp env pin` reports when `.node-version` takes precedence in the project.
+#[derive(Debug, PartialEq, Eq)]
+enum NodeVersionPrecedence {
+    /// `.node-version` satisfies the new `devEngines.runtime`, or is not an
+    /// exact version that can be checked against it
+    Info(String),
+    /// `.node-version` is an exact version outside `devEngines.runtime`
+    Warn(String),
+}
+
+/// Report project file precedence independently of any session override.
+async fn report_node_version_precedence(cwd: &AbsolutePathBuf, declared: &str) {
+    match node_version_precedence(cwd, declared).await {
+        Some(NodeVersionPrecedence::Info(message)) => output::info(&message),
+        Some(NodeVersionPrecedence::Warn(message)) => output::warn(&message),
+        None => {}
+    }
+}
+
+/// Describe the `.node-version` that still selects the version over the
+/// `declared` devEngines.runtime, or `None` when it does not select it (for
+/// example when it is empty or invalid, so the new devEngines pin wins).
+///
+/// The version is the one the shared project selection reads from the file
+/// (first line, trimmed, without a `v` prefix). Like the `vp env doctor`
+/// check, only an exact version can fail to satisfy the declared range;
+/// partial versions and aliases resolve later, so they are not reported as a
+/// conflict here.
+async fn node_version_precedence(
+    cwd: &AbsolutePathBuf,
+    declared: &str,
+) -> Option<NodeVersionPrecedence> {
+    let selected = resolve_project_version_source(cwd, false).await.ok()??;
+    if selected.source != VersionSource::NodeVersionFile {
+        return None;
+    }
+    let node_version = selected.version;
+
+    let conflicts = js_semver::Version::parse(&node_version).is_ok_and(|version| {
+        js_semver::Range::parse(declared).is_ok_and(|range| !range.satisfies(&version))
+    });
+    Some(if conflicts {
+        NodeVersionPrecedence::Warn(format!(
+            "Node.js {node_version} from {NODE_VERSION_FILE} conflicts with devEngines.runtime \
+             \"{declared}\" but still takes precedence in this project. \
+             Run 'vp env doctor' for details."
+        ))
+    } else {
+        NodeVersionPrecedence::Info(format!(
+            "Node.js {node_version} from {NODE_VERSION_FILE} takes precedence over \
+             devEngines.runtime in this project."
+        ))
+    })
 }
 
 /// Read the devEngines.runtime node entry version from the current directory's
@@ -662,7 +734,7 @@ async fn remove_dev_engines_runtime_node(cwd: &AbsolutePathBuf) -> Result<bool, 
             Some(Value::Object(entry))
                 if entry.get("name").and_then(Value::as_str) == Some("node") =>
             {
-                dev_engines.remove("runtime");
+                dev_engines.shift_remove("runtime");
                 removed = true;
             }
             Some(Value::Array(entries)) => {
@@ -670,13 +742,13 @@ async fn remove_dev_engines_runtime_node(cwd: &AbsolutePathBuf) -> Result<bool, 
                 entries.retain(|entry| entry.get("name").and_then(Value::as_str) != Some("node"));
                 removed = entries.len() != before;
                 if entries.is_empty() {
-                    dev_engines.remove("runtime");
+                    dev_engines.shift_remove("runtime");
                 }
             }
             _ => {}
         }
         if removed && dev_engines.is_empty() {
-            obj.remove("devEngines");
+            obj.shift_remove("devEngines");
         }
     })
     .map_err(|e| Error::Other(format!("failed to update package.json: {e}").into()))?;
@@ -696,9 +768,8 @@ async fn resolve_version_for_pin(
     provider: &NodeProvider,
 ) -> Result<(String, bool), Error> {
     if NodeProvider::is_exact_version(version) {
-        // Validate the version exists by trying to resolve it
-        provider.resolve_version(version).await?;
-        return Ok((version.to_string(), false));
+        let resolved = provider.resolve_version(version).await?;
+        return Ok((resolved.to_string(), false));
     }
     Ok((resolve_version_alias(version, provider).await?, true))
 }
@@ -834,7 +905,7 @@ async fn pin_package_manager(
         let existing = format!("{name}@{version}");
         let next = format!("{package_manager}@{resolved}");
         if existing != next {
-            if !force {
+            if !force && vp_shared::is_stdin_terminal() {
                 print_package_manager_target(&package_json_path, cwd, field);
             }
             if !confirm_overwrite_pin("Package manager already pinned to", &existing, &next, force)?
@@ -983,7 +1054,10 @@ async fn unpin_package_manager(
             return Ok(());
         }
     };
-    let effective = resolve_package_manager_from_package_json(&root)?;
+    let effective = match resolve_package_manager_from_package_json(&root) {
+        Err(vp_error::Error::UnsupportedDeclaration(declaration)) => Err(declaration),
+        effective => Ok(effective?),
+    };
     let expected = match scope {
         EnvScope::PackageManager(package_manager) => Some(package_manager),
         _ if matches!(target, Some(PinTarget::DevEngines)) => {
@@ -997,7 +1071,18 @@ async fn unpin_package_manager(
                 },
             )
         }
-        _ => effective.as_ref().map(|resolution| resolution.package_manager_type),
+        _ => match effective {
+            Ok(effective) => effective.map(|resolution| resolution.package_manager_type),
+            Err(declaration) => {
+                // Keep a pin that `vp env pin` cannot write again.
+                vp_shared::output::print_stdout_line(format_args!(
+                    "Vite+ does not manage {}. No changes made.",
+                    declaration.declared
+                ));
+                print_package_manager_target(&package_json_path, cwd, declaration.field);
+                return Ok(());
+            }
+        },
     };
     let mut changed = false;
     let mut checked_fields = Vec::new();
@@ -1018,7 +1103,7 @@ async fn unpin_package_manager(
                 == Some(expected)
         });
         if remove_top_level && top_level_matches {
-            changed = obj.remove("packageManager").is_some();
+            changed = obj.shift_remove("packageManager").is_some();
             removed_field = Some("packageManager");
         } else if !matches!(target, Some(PinTarget::PackageManager))
             && let Some(expected) = expected
@@ -1111,7 +1196,10 @@ fn remove_dev_engines_package_manager(
             _ => false,
         };
     if remove_field {
-        dev_engines.remove("packageManager");
+        dev_engines.shift_remove("packageManager");
+        if dev_engines.is_empty() {
+            obj.shift_remove("devEngines");
+        }
     }
     changed
 }
@@ -1176,6 +1264,28 @@ mod tests {
         let content = "20.18.0\n22.13.0\n";
         tokio::fs::write(&path, content).await.unwrap();
         assert!(pin_nvmrc_file(&cwd, "24.11.0", "24.11.0", false, true).await.is_err());
+        assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), content);
+    }
+
+    #[tokio::test]
+    async fn node_version_pin_treats_existing_v_prefix_as_already_pinned() {
+        let temp = TempDir::new().unwrap();
+        let cwd = AbsolutePathBuf::new(temp.path().to_path_buf()).unwrap();
+        let path = cwd.join(NODE_VERSION_FILE);
+        tokio::fs::write(&path, "v22.13.1\n").await.unwrap();
+        assert!(!pin_node_version_file(&cwd, "22.13.1", "22.13.1", false, true).await.unwrap());
+        assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), "v22.13.1\n");
+    }
+
+    #[tokio::test]
+    async fn dev_engines_pin_treats_existing_v_prefix_as_already_pinned() {
+        let temp = TempDir::new().unwrap();
+        let cwd = AbsolutePathBuf::new(temp.path().to_path_buf()).unwrap();
+        let path = cwd.join(PACKAGE_JSON_FILE);
+        let content =
+            "{\"devEngines\":{\"runtime\":{\"name\":\"node\",\"version\":\"v22.13.1\"}}}\n";
+        tokio::fs::write(&path, content).await.unwrap();
+        assert!(!pin_dev_engines(&cwd, "22.13.1", "22.13.1", false, true).await.unwrap());
         assert_eq!(tokio::fs::read_to_string(&path).await.unwrap(), content);
     }
 
@@ -1297,6 +1407,38 @@ mod tests {
         assert!(cwd.join(".node-version").as_path().exists());
         let manifest = tokio::fs::read_to_string(cwd.join("package.json")).await.unwrap();
         assert!(!manifest.contains("packageManager"));
+    }
+
+    #[tokio::test]
+    async fn unpin_keeps_the_order_of_other_package_json_fields() {
+        vp_shared::EnvConfig::scoped_async(|_| async {
+            let temp_dir = TempDir::new().unwrap();
+            let cwd = AbsolutePathBuf::new(temp_dir.path().to_path_buf()).unwrap();
+            let path = cwd.join("package.json");
+            tokio::fs::write(
+                &path,
+                r#"{
+  "name": "test",
+  "packageManager": "pnpm@10.18.0",
+  "type": "module",
+  "devEngines": { "runtime": { "name": "node", "version": "24.0.0" } },
+  "scripts": {},
+  "dependencies": {},
+  "devDependencies": {}
+}
+"#,
+            )
+            .await
+            .unwrap();
+
+            do_unpin_scope(&cwd, EnvScope::All, None).await.unwrap();
+
+            let content = tokio::fs::read_to_string(&path).await.unwrap();
+            let pkg: serde_json::Value = serde_json::from_str(&content).unwrap();
+            let keys: Vec<&str> = pkg.as_object().unwrap().keys().map(String::as_str).collect();
+            assert_eq!(keys, ["name", "type", "scripts", "dependencies", "devDependencies"]);
+        })
+        .await;
     }
 
     #[tokio::test]
@@ -1800,6 +1942,87 @@ mod tests {
         assert_eq!(content, original);
     }
 
+    /// Write `.node-version` beside a devEngines.runtime pin of `declared` and
+    /// describe which project file takes precedence.
+    async fn node_version_precedence_for(
+        node_version: &str,
+        declared: &str,
+    ) -> Option<NodeVersionPrecedence> {
+        let temp_dir = TempDir::new().unwrap();
+        let temp_path = AbsolutePathBuf::new(temp_dir.path().to_path_buf()).unwrap();
+        tokio::fs::write(temp_path.join(NODE_VERSION_FILE), node_version).await.unwrap();
+        tokio::fs::write(
+            temp_path.join(PACKAGE_JSON_FILE),
+            format!(r#"{{"devEngines":{{"runtime":{{"name":"node","version":"{declared}"}}}}}}"#),
+        )
+        .await
+        .unwrap();
+        node_version_precedence(&temp_path, declared).await
+    }
+
+    #[tokio::test]
+    async fn test_node_version_precedence_info_when_satisfied() {
+        assert_eq!(
+            node_version_precedence_for("22.13.0\n", "22.13.0").await,
+            Some(NodeVersionPrecedence::Info(
+                "Node.js 22.13.0 from .node-version takes precedence over devEngines.runtime \
+                 in this project."
+                    .into()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_node_version_precedence_warn_when_not_satisfied() {
+        assert_eq!(
+            node_version_precedence_for("20.18.0\n", "22.13.0").await,
+            Some(NodeVersionPrecedence::Warn(
+                "Node.js 20.18.0 from .node-version conflicts with devEngines.runtime \
+                 \"22.13.0\" but still takes precedence in this project. \
+                 Run 'vp env doctor' for details."
+                    .into()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_node_version_precedence_reports_the_selected_version() {
+        // Whitespace and a `v` prefix are normalized like version selection does
+        assert_eq!(
+            node_version_precedence_for("  v22.13.0  \n", "22.13.0").await,
+            Some(NodeVersionPrecedence::Info(
+                "Node.js 22.13.0 from .node-version takes precedence over devEngines.runtime \
+                 in this project."
+                    .into()
+            ))
+        );
+        // Partial versions and aliases resolve later, so like `vp env doctor`
+        // they are reported as written, not as a conflict
+        assert_eq!(
+            node_version_precedence_for("20\n", "22.13.0").await,
+            Some(NodeVersionPrecedence::Info(
+                "Node.js 20 from .node-version takes precedence over devEngines.runtime \
+                 in this project."
+                    .into()
+            ))
+        );
+        assert_eq!(
+            node_version_precedence_for("lts/*\n", "22.13.0").await,
+            Some(NodeVersionPrecedence::Info(
+                "Node.js lts/* from .node-version takes precedence over devEngines.runtime \
+                 in this project."
+                    .into()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn test_node_version_precedence_silent_when_dev_engines_wins() {
+        // An empty or invalid .node-version leaves devEngines.runtime in effect for the project.
+        assert_eq!(node_version_precedence_for("\n", "22.13.0").await, None);
+        assert_eq!(node_version_precedence_for("not-a-version\n", "22.13.0").await, None);
+    }
+
     #[tokio::test]
     async fn test_resolve_version_for_pin_partial_version() {
         let vp_home = TempDir::new().unwrap();
@@ -1839,6 +2062,19 @@ mod tests {
             // Exact version should be returned as-is
             let (resolved, was_alias) =
                 resolve_version_for_pin("20.18.0", &provider).await.unwrap();
+            assert!(!was_alias, "exact version should not be treated as alias");
+            assert_eq!(resolved, "20.18.0");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn test_resolve_version_for_pin_strips_v_prefix() {
+        let vp_home = TempDir::new().unwrap();
+        with_mock_node_index([(env_vars::VP_HOME, vp_home.path().as_os_str())], || async {
+            let provider = NodeProvider::new();
+            let (resolved, was_alias) =
+                resolve_version_for_pin("v20.18.0", &provider).await.unwrap();
             assert!(!was_alias, "exact version should not be treated as alias");
             assert_eq!(resolved, "20.18.0");
         })

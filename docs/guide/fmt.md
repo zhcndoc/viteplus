@@ -1,6 +1,6 @@
 # 格式
 
-`vp fmt` 使用 Oxfmt 格式化代码。
+`vp fmt` 和 `vp check` 使用 Vite+ 自带的 Oxfmt 版本。在项目中单独安装 `oxfmt` 不会改变该版本。
 
 ## 概述
 
@@ -45,3 +45,16 @@ export default defineConfig({
   },
 });
 ```
+
+## 从 Prettier 迁移 {#migrating-from-prettier}
+
+使用 `vp migrate`（已有 Vite+ 项目使用 `vp migrate --full`）可执行完整的 Prettier 迁移。它会运行 `vp fmt --migrate=prettier`，删除旧的 Prettier 配置文件，从 `devDependencies` 中移除 `prettier` 和 `prettier-plugin-*`，并重写 `package.json` 脚本。如果不支持当前配置格式或已有自定义 `fmt` 块，则会保留 Prettier。
+
+单独运行 `vp fmt --migrate=prettier` 只会转换 Prettier 配置，并将其合并到 `vite.config.ts` 的 `fmt` 块中（如果已有 `fmt` 块，则跳过转换）。请确认设置已合并到 `fmt` 中（如果跳过了转换，请手动合并），再删除旧的 Prettier 配置文件、移除 `prettier` 依赖并重写 `package.json` 脚本。
+
+手动迁移或需要与 Prettier 的默认行为保持一致时，请注意两项默认值差异：
+
+- Oxfmt 的 `printWidth` 默认为 `100`（Prettier 默认为 `80`）。
+- Oxfmt 的 `sortPackageJson` 默认为 `true`（Prettier 默认为 `false`）。
+
+Oxfmt 默认从当前工作目录加载 `.prettierignore`（除非传入 `--ignore-path`）。如果从子目录运行 `vp fmt`，建议将忽略条目移到根目录 `vite.config.ts` 中的 `fmt.ignorePatterns`，这也能让所有格式化配置集中在一个文件中。详情参见[从 Prettier 迁移](/guide/migrate#prettier)。

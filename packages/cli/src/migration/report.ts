@@ -1,3 +1,5 @@
+import type { EsbuildMinifierOption } from './compat/esbuild-minify.ts';
+
 /**
  * A single toolchain dependency version change captured before the
  * existing-Vite+ reconcile mutates the manifest. `from` is the pre-migration
@@ -10,19 +12,32 @@ export interface DependencyVersionChange {
   to: string;
 }
 
+/** A devDependency `name` in the package at `dir` that these JS plugins need as a peer. */
+export interface EslintPeer {
+  dir: string;
+  name: string;
+  plugins: Array<string>;
+}
+
 export interface MigrationReport {
   createdViteConfigCount: number;
   mergedConfigCount: number;
   mergedStagedConfigCount: number;
   inlinedLintStagedConfigCount: number;
+  preservedLintStagedConfig?: { configPath: string; viteConfigPath: string };
   removedConfigCount: number;
   tsdownImportCount: number;
   wrappedPluginConfigCount: number;
   migratedTaskCacheConfigCount: number;
+  switchedEsbuildMinifierConfigCount: number;
+  switchedEsbuildMinifiers: Array<EsbuildMinifierOption>;
+  addedEsbuildDependency: boolean;
   rewrittenImportFileCount: number;
   preservedUpstreamVitestImportFileCount: number;
   rewrittenImportErrors: Array<{ path: string; message: string }>;
   eslintMigrated: boolean;
+  /** ESLint packages that stay because Oxlint JS plugins need them as peers. */
+  eslintPeers: Array<EslintPeer>;
   prettierMigrated: boolean;
   tsupMigrated: boolean;
   tsxMigrated: boolean;
@@ -34,9 +49,15 @@ export interface MigrationReport {
   frameworkShimAdded: boolean;
   packageManagerBootstrapConfigured: boolean;
   vitePeerDependencyRuleRemoved: boolean;
-  dependencyUpgrades: DependencyVersionChange[];
-  warnings: string[];
-  manualSteps: string[];
+  vitestPeerDependencyRuleRemoved: boolean;
+  dependencyUpgrades: Array<DependencyVersionChange>;
+  /**
+   * Packages whose build scripts the package manager skipped during the
+   * migration's installs, without duplicates. They need an approval decision.
+   */
+  pendingBuilds: Array<string>;
+  warnings: Array<string>;
+  manualSteps: Array<string>;
 }
 
 export function createMigrationReport(): MigrationReport {
@@ -49,10 +70,14 @@ export function createMigrationReport(): MigrationReport {
     tsdownImportCount: 0,
     wrappedPluginConfigCount: 0,
     migratedTaskCacheConfigCount: 0,
+    switchedEsbuildMinifierConfigCount: 0,
+    switchedEsbuildMinifiers: [],
+    addedEsbuildDependency: false,
     rewrittenImportFileCount: 0,
     preservedUpstreamVitestImportFileCount: 0,
     rewrittenImportErrors: [],
     eslintMigrated: false,
+    eslintPeers: [],
     tsupMigrated: false,
     tsxMigrated: false,
     oxnodeMigrated: false,
@@ -64,10 +89,22 @@ export function createMigrationReport(): MigrationReport {
     frameworkShimAdded: false,
     packageManagerBootstrapConfigured: false,
     vitePeerDependencyRuleRemoved: false,
+    vitestPeerDependencyRuleRemoved: false,
     dependencyUpgrades: [],
+    pendingBuilds: [],
     warnings: [],
     manualSteps: [],
   };
+}
+
+export function hasMigrationWarnings(report: MigrationReport): boolean {
+  return report.warnings.length > 0 || report.pendingBuilds.length > 0;
+}
+
+export function applyMigrationExitCode(report: MigrationReport, strict = false): void {
+  if (strict && hasMigrationWarnings(report)) {
+    process.exitCode ||= 1;
+  }
 }
 
 export function addMigrationWarning(report: MigrationReport | undefined, warning: string) {

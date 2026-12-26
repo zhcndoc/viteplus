@@ -6,35 +6,13 @@
 
 ## 背景
 
-Vite+ 目前没有内置的卸载方式。用户必须手动删除 `~/.vite-plus/`，并逐个检查 shell 配置文件（`.zshrc`、`.bashrc`、`.profile`、`config.fish` 等），移除 `install.sh` 添加的 source 语句。这很容易出错，而且会留下残留文件。
-
-原生的 `vp implode` 命令可以一步清理系统中的所有 Vite+ 相关内容。
-
-### 安装脚本写入的内容
-
-`install.sh` 脚本会向 shell 配置文件添加以下内容：
-
-```
-<blank line>
-# Vite+ bin (https://viteplus.dev)
-. "$HOME/.vite-plus/env"
-```
-
-对于 fish shell：
-
-```
-<blank line>
-# Vite+ bin (https://viteplus.dev)
-source "$HOME/.vite-plus/env.fish"
-```
-
-在 Windows 上，`install.ps1` 会将 `~/.vite-plus/bin` 添加到用户的 PATH 环境变量中。
+一次安装可能涉及多个目录和 shell 配置文件。`vp implode` 通过 [`VpDirs`](./directory-layout.md#category-mapping) 查找安装位置，并在删除前检查哪些文件属于 Vite+。shell 配置文件可以加载 `<CONFIG>` 中的脚本，Windows 的用户 `PATH` 可以同时包含 `<BIN>` 和 `<DATA>/fallback-bin`。
 
 ## 目标
 
 1. 提供一个单一命令，彻底从系统中移除 Vite+
 2. 清理 shell 配置文件（移除 source 行及相关注释）
-3. 删除 `~/.vite-plus/` 目录及其所有内容
+3. 删除已确认属于 Vite+ 的文件，同时保留共享目录中的无关文件
 4. 处理 Windows 特定的清理（用户 PATH、被锁定的二进制文件）
 5. 要求显式确认，以防止意外卸载。
 
@@ -45,6 +23,8 @@ source "$HOME/.vite-plus/env.fish"
 3. 删除项目级别的 `vite-plus` npm 依赖。
 
 ## 用户故事
+
+以下示例展示了使用 `VP_HOME=/home/user/.vite-plus` 的单根目录安装。分离式安装可能列出多个目录和独立的 shim 位置。
 
 ### 故事 1：交互式卸载
 
@@ -122,51 +102,29 @@ Options:
 
 ### 实现流程
 
-```
-┌───────────────────────────────────────────────┐
-│                vp implode                     │
-├───────────────────────────────────────────────┤
-│  1. 通过 get_vite_plus_home 解析 ~/.vite-plus │
-│  2. 扫描 shell 配置文件中的 Vite+ 行          │
-│  3. 确认提示（除非使用 --yes）                │
-│  4. 清理 shell 配置文件                       │
-│  5. 移除 Windows PATH 条目（仅 Windows）      │
-│  6. 删除 ~/.vite-plus/ 目录                   │
-│  7. 输出成功消息                              │
-└───────────────────────────────────────────────┘
-```
+#### 第 1 步：解析并校验移除目标
 
-#### 第 1 步：解析 Home 目录
+[该命令](../crates/vp_global_cli/src/commands/implode.rs)会检查 `<DATA>`、`<CACHE>`、`<CONFIG>` 和 `<STATE>`。某些根目录可能重合或彼此嵌套。如果所有目录都不存在，命令会成功退出。
 
-使用 `vp_shared::get_vite_plus_home()` 确定安装目录。如果目录不存在，则打印“未安装”并以 0 退出。
+在更改配置文件、`PATH` 或其他文件之前，该命令会排除文件系统根目录、用户主目录及其祖先目录。即使指定了 `--yes`，也会检查归属并制定移除计划。如果无法识别出任何托管目录或 shim，则拒绝继续执行。
 
 #### 第 2 步：扫描 Shell 配置文件
 
-检查以下文件中是否存在 Vite+ 的 source 行：
-
-| Shell | 文件                                         |
-| ----- | -------------------------------------------- |
-| zsh   | `~/.zshenv`, `~/.zshrc`                      |
-| bash  | `~/.bash_profile`, `~/.bashrc`, `~/.profile` |
-| fish  | `~/.config/fish/config.fish`                 |
-
-**POSIX 检测模式**：包含 `.vite-plus/env"` 的行（末尾的引号可避免匹配 `env.fish`）。
-
-**Fish 检测模式**：包含 `.vite-plus/env.fish` 的行。
+Vite+ 会在每个受支持的 shell 配置文件中查找加载 `<CONFIG>` 下已解析脚本的行。它会保留受影响的内容以便清理。
 
 #### 第 3 步：确认
 
 除非传入 `--yes`：
 
 - 如果 stdin 不是 TTY，则返回错误并提示使用 `--yes`
-- 显示将被移除的内容（目录路径 + 受影响的 shell 配置文件）
+- 列出目录、shim 和受影响的 shell 配置文件，包括要保留的所有根目录
 - 要求用户输入 `uninstall` 进行确认（类似 `rustup self uninstall`）
 
 #### 第 4 步：清理 Shell 配置文件
 
 对每个受影响的文件，移除：
 
-1. source 行（`. "$HOME/.vite-plus/env"` 或 `source ... env.fish`）
+1. 加载 `<CONFIG>` 中对应 shell 脚本的那一行
 2. 其上一行的注释（`# Vite+ bin (https://viteplus.dev)`）
 3. 注释前面的空行（由安装脚本添加）
 
@@ -174,22 +132,13 @@ shell 配置文件清理不是致命错误——如果某个文件无法写入�
 
 #### 第 5 步：清理 Windows PATH
 
-在 Windows 上，运行 PowerShell 从用户 PATH 环境变量中移除 `.vite-plus\bin`：
+在 Windows 上，除非设置了 `VP_SELF_SETUP_NO_MODIFY_PATH=1`，否则会从用户 `PATH` 中删除解析出的 `<BIN>` 和 `<DATA>/fallback-bin` 条目。
 
-```powershell
-[Environment]::SetEnvironmentVariable('Path',
-  ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
-  Where-Object { $_ -ne '<bin_path>' }) -join ';', 'User')
-```
+#### 第 6 步：删除已验证的文件
 
-#### 第 6 步：删除目录
+从两个 shim 位置删除已确认的 shim，并删除计划中指定的目录和 `current` 链接。单独解析出的 `<BIN>` 中可能有其他可执行文件，因此命令会保留该目录。Windows 可以推迟删除被锁定的文件，直到正在运行的 CLI 退出。
 
-**Unix**：`std::fs::remove_dir_all` 即使在二进制运行时也可正常工作（Unix 不会删除已打开的文件，直到所有文件描述符都关闭）。
-
-**Windows**：正在运行的 `vp.exe` 始终会被 OS 锁定。策略如下：
-
-1. 将 `~/.vite-plus` 重命名为 `~/.vite-plus.removing-<pid>`，这样原路径可立即用于重新安装
-2. 启动一个分离的 `cmd.exe` 进程，最多重试 10 次执行 `rmdir /S /Q`，每次之间暂停 1 秒（通过 `timeout /T 1 /NOBREAK`），一旦目录消失就立即退出
+有关共享路径和应用专属路径的区别，请参阅[二进制文件归属](./directory-layout.md#bin-ownership-invariant)。
 
 ### 文件结构
 
@@ -206,9 +155,9 @@ crates/vp_global_cli/
 ### 错误处理
 
 | 错误                        | 行为                         |
-| ---------------------------- | ---------------------------- |
-| 未找到 Home 目录             | 打印“未安装”，以 0 退出 |
-| Home 目录不存在              | 打印“未安装”，以 0 退出 |
+| --------------------------------- | ------------------------------------ |
+| 没有任何安装目录 | 报告未找到安装并以状态码 0 退出 |
+| 移除目标受保护 | 在做出任何更改之前拒绝移除 |
 | 无法确定用户 Home            | 返回错误                    |
 | Shell 配置文件写入失败       | 警告并继续                  |
 | Windows PATH 清理失败        | 警告并继续                  |
@@ -232,29 +181,13 @@ crates/vp_global_cli/
 在 `.github/workflows/ci.yml` 中，卸载测试会与升级测试一起运行，覆盖所有平台（所有平台使用 bash，Windows 上使用 powershell 和 cmd）：
 
 1. 运行 `vp implode --yes`
-2. 验证 `~/.vite-plus/` 已被移除
+2. 验证隔离测试安装中的托管路径已移除
 3. 通过 `pnpm bootstrap-cli:ci` 重新安装
 4. 验证重新安装可正常工作（`vp --version`）
 
 ### 手动测试
 
-```bash
-# 构建并安装
-pnpm bootstrap-cli
-
-# 测试交互式确认（取消）
-vp implode
-
-# 测试完整卸载
-vp implode --yes
-
-# 验证清理
-ls ~/.vite-plus      # 不应存在
-grep vite-plus ~/.zshenv ~/.zshrc ~/.bashrc  # 应找不到任何内容
-
-# 验证 vp 已移除
-which vp             # 不应找到（在终端重启后）
-```
+按照[隔离安装 CLI 的步骤](../CONTRIBUTING.md#isolated-cli-installation)操作。在同一个子 shell 中，先取消一次交互式卸载，再运行 `vp implode --yes`。确认托管文件已移除，共享 bin 目录中的无关文件仍然存在。使用隔离的 shell 配置文件进行配置清理测试。
 
 ## 参考文献
 

@@ -10,7 +10,7 @@
 - 创建一个新的独立应用程序或库
 - 在现有项目中添加新的应用程序或库
 
-此命令可以使用内置模板、社区模板或远程 GitHub 模板。
+此命令支持内置模板、社区模板以及来自 GitHub 和 GitLab 的远程模板。
 
 ## 用法
 
@@ -19,6 +19,10 @@ vp create
 vp create <template>
 vp create <template> -- <template-options>
 ```
+
+在已有 monorepo 之外，出现包名提示时输入 `.` 可在当前目录中创建项目。直接按 Enter 键则会使用建议的名称创建子目录。
+
+对于内置模板和随附的 `@org` 模板，输入 `.` 与传入 `--directory .` 效果相同。如果文件夹名称是有效的 npm 包名，CLI 就会使用它，否则会生成一个名称。
 
 ### 未安装全局 CLI
 
@@ -44,7 +48,9 @@ bun create vite-plus
 
 :::
 
-除非传入 `--package-manager` 或在现有工作区内创建，否则新项目会使用执行该命令的包管理器。参数会原样转发给 `vp create`，因此第一个参数是模板，而非目标目录：
+执行该命令的包管理器也会用于运行模板和安装新项目。`--package-manager`、已有工作区或模板都可能选用其他包管理器。参见[包管理器选择](#package-manager-selection)。
+
+参数会原样转发给 `vp create`，因此第一个参数是模板，而非目标目录：
 
 ```bash
 pnpm create vite-plus vite:application --directory my-app
@@ -59,8 +65,8 @@ pnpm create vite-plus vite:application --directory my-app
 Vite+ 提供以下内置模板：
 
 - `vite:monorepo` 创建一个新的单体仓库
-- `vite:application` 创建一个新的应用程序
-- `vite:library` 创建一个新的库
+- `vite:application` 使用 `create-vite` 创建新应用，提供 React、Vue 和 Svelte 等框架的模板
+- `vite:library` 创建使用 [`vp pack`](/guide/pack) 构建的新 TypeScript 包，不会配置 UI 框架。
 - `vite:generator` 创建一个新的代码生成器（仅限单体仓库，参见 [代码生成器](#code-generators)）。
 
 ## 模板来源
@@ -70,28 +76,77 @@ Vite+ 提供以下内置模板：
 - 使用简写模板，如 `vite`、`@tanstack/start`、`svelte`、`next-app`、`nuxt`、`react-router` 和 `vue`
 - 使用完整包名，如 `create-vite` 或 `create-next-app`
 - 使用在 [`create.templates`](#code-generators) 中声明的本地单体仓库模板（例如内部组件或服务生成器）
-- 使用远程模板，例如 `github:user/repo` 或 `https://github.com/user/template-repo`
+- 使用来自 GitHub（`github:user/repo`）或 GitLab（`gitlab:group/repo`）的远程模板
+
+GitLab 模板必须来自 `gitlab.com` 上的公开仓库。
 
 运行 `vp create --list` 可查看 Vite+ 识别的内置模板和常用简写模板。
 
 第三方模板运行后，`vp create` 会将生成的项目迁移到 Vite+。如果独立项目已经依赖 `vite-plus`，`vp create` 会跳过迁移并保留模板选择的工具。
 
+模板和生成器可以检查 [`VP_USER_AGENT`](/guide/global-cli#vp-user-agent)，避免重复显示设置提示。直接调用 `vp dlx` 或使用没有命令字段的旧版本时，该检查返回 `false`。
+
+```js
+const fromCreate = process.env.VP_USER_AGENT?.split(' ').includes('command/create') ?? false;
+```
+
+::: tip 不使用 SvelteKit 的 Svelte 项目
+`svelte` 简写会运行 `sv create`，创建 SvelteKit 项目。要在不使用 SvelteKit 的情况下使用 Svelte，请运行 `vp create vite -- --template svelte-ts`。
+:::
+
+::: tip 没有合适的模板时
+如果 `vp create` 没有提供合适的模板，请使用框架或工具自带的初始化程序创建项目，然后按照 [`vp migrate` 指南](/guide/migrate)将生成的项目迁移到 Vite+。
+:::
+
+### npm 模板使用的 Node.js 版本 {#node-js-version-for-npm-templates}
+
+npm 模板可以在其 `package.json` 的 `engines.node` 中声明支持的 Node.js 版本。如果通过 `vp env default` 设置的全局默认版本超出此范围，`vp create` 就会使用范围内的版本运行模板。它优先使用已安装的版本，其次是最新的 LTS，必要时会下载缺少的版本。全局默认版本保持不变。如果未设置默认版本，同样的规则也适用于最新的 LTS。如果没有可用的匹配版本，模板会使用你的默认版本运行。对于未指定版本的模板，npm 此时可以选择支持该版本的较旧发行版。模板未指定版本、指定了标签或确切版本时，`vp create` 会读取版本范围，但对 `void@1` 这样的版本范围不会读取。如果包管理器因最短发布时间限制等原因运行较旧的发行版，`vp create` 会使用该发行版的范围。
+
+模板执行完成后，由新项目决定版本。如果项目文件未声明版本，摘要会建议运行一条 [`vp env pin`](/guide/env#manage) 命令，因为否则项目中的 `vp` 命令会使用全局默认版本。运行 `vp env off npm` 后，如果系统中没有 npm，模板声明的 npm 版本可能只有全局默认版本附带的 npm 才能满足。这时 `vp create` 会使用全局默认版本安装和格式化项目，不建议固定版本。
+
+如果通过 `vp env use` 或 `VP_NODE_VERSION` 选择了版本，或当前目录声明了版本，`vp create` 就会用该版本运行模板。在已有的 monorepo 中，它使用该 monorepo 的版本运行模板。
+
+## 包管理器选择 {#package-manager-selection}
+
+`vp create` 会先选择一个包管理器运行模板，再选择一个包管理器安装新项目。
+
+运行模板时，按以下优先级选择：
+
+1. 环境变量 `VP_PACKAGE_MANAGER`
+2. 现有 monorepo 的包管理器
+3. `--package-manager`
+4. 当前目录中项目所用的包管理器
+5. 执行命令的包管理器，例如 `npm create vite-plus@latest` 使用的 npm
+6. 你在提示中选择的包管理器。非交互式运行时使用 pnpm，若 pnpm 不可用，则使用 npm。
+
+在已有 monorepo 之外设置并安装项目时，按以下优先级选择：
+
+1. 环境变量 `VP_PACKAGE_MANAGER`
+2. 模板 `package.json` 中的 `packageManager` 或 `devEngines.packageManager` 字段。该字段的优先级也高于 `--package-manager` 和运行命令的包管理器。
+3. 模板的锁文件，仅在非交互式运行且包管理器仅由默认规则选定时使用。`pnpm-workspace.yaml` 等设置文件不能用于选择包管理器。
+4. 运行模板的包管理器
+
+如果没有全局 `vp`，Vite+ 不会下载包管理器。此时，模板选择的包管理器必须位于 `PATH` 上，否则 `vp create` 会报错并停止。
+
 ## 选项
 
-- `--directory <dir>` 将生成的项目写入指定目标目录。只有内置模板和捆绑的 `@org` 模板支持此选项
-- `--agent <name>` 在脚手架创建过程中生成代理指令文件
+- `--directory <dir>` 将生成的项目写入指定的目标目录。只有内置模板和随附的 `@org` 模板支持该选项。与 `--transition` 配合使用时，它指定要更新的现有包，路径相对于当前目录。
+- `--keep-existing` 在已有文件的目录中生成项目，不替换任何现有文件。参见[已有目录](#existing-directories)。
+- `--agent <name>` 在生成项目时创建代理指令文件。使用 `agents` 生成 `AGENTS.md`，也可使用 `claude`、`gemini`、`copilot`、`cursor` 或 `jetbrains`。多个名称用逗号分隔。
 - `--no-agent` 跳过代理指令设置
-- `--editor <name>` 写入编辑器配置文件
+- `--editor <name>` 为 `vscode`、`zed` 或 `jetbrains` 写入编辑器配置文件
 - `--no-editor` 跳过编辑器配置设置
 - `--git` 初始化 Git 仓库
 - `--no-git` 跳过 Git 仓库初始化
-- `--package-manager <name>` 使用指定的包管理器（`pnpm`、`npm`、`yarn` 或 `bun`）
+- `--package-manager <name>` 使用指定的包管理器（`pnpm`、`npm`、`yarn` 或 `bun`）。在已有 monorepo 之外，由模板声明的包管理器安装项目。参见[包管理器选择](#package-manager-selection)。
 - `--approve-builds` 自动批准并运行受限制的依赖构建脚本，不进行提示
 - `--no-interactive` 在无提示的情况下运行
 - `--verbose` 显示详细的脚手架创建输出
 - `--list` 输出可用的内置模板和热门模板
 - `--hooks` 启用提交前钩子设置（调度器 + `.vite-hooks` + `staged` 配置）
 - `--no-hooks` 跳过钩子设置
+- `--transition` 将工作区或 `node_modules` 中的 Bingo 生成器重新应用到现有项目。参见[重新应用生成器](#re-apply-a-generator)。
+- `--allow-dirty` 允许 `--transition` 在有未提交更改的情况下运行
 
 ::: info
 向现有 monorepo 添加软件包时，不能使用 `--git` 和 `--no-git`。
@@ -99,50 +154,80 @@ Vite+ 提供以下内置模板：
 
 创建完成后，使用 `vp hooks status`、`vp hooks disable` 和 `vp hooks enable` 管理调度器。请参见[提交钩子](/guide/commit-hooks)。
 
+<a id="dependency-build-scripts"></a>
+
 ### 依赖构建脚本
 
 出于安全考虑，pnpm、bun、yarn（Berry）和 npm（v12+）在你批准之前不会运行依赖的构建脚本（`install` / `postinstall`，例如 `better-sqlite3` 等原生构建）。当模板直接添加此类依赖时，`vp create` 会在安装后显示这些依赖，而不是让项目处于构建不完整的状态：
 
 - 交互式：系统会询问你要批准并构建哪些依赖（默认不会选中任何项）。
 - 非交互式：会显示一条说明，列出这些依赖并提示使用 `vp pm approve-builds`。
-- `--approve-builds`：会自动批准并构建它们，因此非交互式运行（CI）也能生成可直接使用的项目。
+- `--approve-builds`：自动批准并执行这些构建，让非交互式运行（CI）也能生成可以直接使用的项目。使用 pnpm 10 时，请运行 `vp pm approve-builds` 手动选择构建，因为按包自动批准构建需要 pnpm 11 或更高版本。
 
-批准会按照各包管理器的预期方式记录：pnpm 使用 `allowBuilds`，bun 使用 `trustedDependencies`，npm 使用 `allowScripts`，yarn 使用 `dependenciesMeta.<pkg>.built`（位于工作区根目录清单中）。你未选择的传递性构建脚本（例如由 Vite 引入的 `esbuild`）会保留包管理器的默认设置，不会显示出来。npm 11 及更早版本会在安装期间运行构建脚本，因此无需在此批准。
+批准信息按各包管理器要求的方式记录，分别为 pnpm 的 `allowBuilds`、bun 的 `trustedDependencies`、npm 的 `allowScripts` 或 yarn 的 `dependenciesMeta.<pkg>.built`（位于工作区根清单中）。npm 11 及更早版本在安装时直接运行构建脚本，因此无须批准。
+
+传递依赖的构建脚本（例如 Vite 引入的 `esbuild`）遵循包管理器的默认行为。当第三方模板的应用加入 pnpm monorepo，`vp create` 移除其独立的 `pnpm-workspace.yaml` 时，也会列出在该文件或应用的 `pnpm.onlyBuiltDependencies` 列表中已批准但尚未执行的构建。
+
+### 已有目录 {#existing-directories}
+
+如果目标目录中有 `.git` 以外的内容，`vp create` 会拒绝使用该目录。对于已有 monorepo 之外的内置模板和随附的 `@org` 模板，`.DS_Store`、`Thumbs.db` 和 `desktop.ini` 等操作系统文件不计在内。要将 Vite+ 项目添加到现有仓库（例如需要构建前端的 Python 项目），请传入 `--keep-existing` 或在提示中选择 **Keep existing files and continue**（保留现有文件并继续）：
+
+```bash
+vp create vite:application --directory . --keep-existing
+```
+
+`vp create` 在临时目录中生成并配置模板，然后将结果复制到目标目录：
+
+- 已有文件保持不变。如果模板中存在相同路径的文件，`vp create` 会保留你的文件，并列出跳过的模板文件。
+- 编辑器配置遵循相同规则。已有的 `.vscode/settings.json` 会保留原内容和忽略规则，`vp create` 只添加缺少的编辑器文件。即使 `.gitignore` 排除了 `.vscode/`，Git 也能跟踪 `vp create` 新增的 VS Code 文件。
+- `vp create` 会将模板中缺少的模式追加到已有的 `.gitignore` 中，如果不存在该文件，则复制模板的 `.gitignore`。使用 `--keep-existing` 时，针对 `.env.example` 和 VS Code 设置的默认例外规则不会使子目录中原来被忽略的文件暴露出来。例如，Git 可以跟踪项目根目录中新建的 `.env.example`，同时继续忽略已有的 `api/.env.example`。
+- `vp fmt` 只处理 `vp create` 新增的文件。
+- 在现有 Git 仓库中，`vp create` 不会初始化新仓库。如果选择设置 Git，仍会为 `node_modules` 和 `.env` 文件添加默认忽略规则。由于 Vite+ 钩子会接管 `.git/hooks` 中的钩子，非交互式运行时只有传入 `--hooks` 才会设置提交前钩子。如果不设置钩子，`"prepare": "vp config"` 等生命周期脚本在安装依赖时也不会更改钩子。
+
+已经有 `package.json`、锁文件或 `pnpm-workspace.yaml` 的目录属于现有 JavaScript 项目，请改为在其中运行 [`vp migrate`](/guide/migrate)。`--keep-existing` 支持在现有 monorepo 之外使用内置模板和随附的 `@org` 模板，但不包括根包或工作区包依赖 ESLint、Prettier 或 tsup 的模板。
+
+<a id="template-options"></a>
 
 ## 模板选项
 
-`--` 后的参数会直接传递给选定的模板。
-
-当模板本身接受标志时，这一点很重要。例如，可以像这样转发 Vite 模板选择：
+请将 `vp create` 的选项放在 `--` 之前，所选模板的选项放在其后。例如，`--template` 属于 `create-vite`，不属于 `vp create`。省略分隔符会导致 `unexpected argument '--template'` 错误。
 
 ```bash
 vp create vite -- --template react-ts
 ```
 
+使用 `npm create` 时，第一个 `--` 将参数传给 `vp create`，第二个将 `--template react-ts` 传给 `create-vite`：
+
+```bash
+npm create vite-plus@latest -- vite -- --template react-ts
+```
+
 ## 示例
 
 ```bash
-# 交互模式
+# Interactive mode
 vp create
 
-# 创建 Vite+ 单体仓库、应用程序、库或生成器
+# Create a Vite+ monorepo, application, library, or generator
 vp create vite:monorepo
 vp create vite:application
 vp create vite:library
 vp create vite:generator
 
-# 使用简写社区模板
+# Use shorthand community templates
 vp create vite
 vp create @tanstack/start
 vp create svelte
 
-# 使用完整的包名
+# Use full package names
 vp create create-vite
 vp create create-next-app
 
-# 使用远程模板
+# Use remote templates
 vp create github:user/repo
 vp create https://github.com/user/template-repo
+vp create gitlab:group/repo
+vp create https://gitlab.com/group/subgroup/repo
 ```
 
 ## 代码生成器
@@ -161,8 +246,8 @@ vp create vite:generator
 
 脚手架生成器包包含：
 
-- `src/template.ts` 使用 `bingo` 中的 `createTemplate` 定义模板：一个由 [Zod](https://zod.dev/) 构建的选项 schema，以及一个返回要生成文件的 `produce()` 函数
-- `bin/index.ts` 是 CLI 入口，由 Bingo 的 `runTemplateCLI` 驱动
+- `src/template.ts` 通过 `bingo` 中的 `createTemplate` 定义模板，包括使用 [Zod](https://zod.dev/) 构建的选项模式以及返回待生成文件的函数
+- `bin/index.ts` 是 CLI 入口。交互式运行时调用 Bingo 的 `runTemplateCli`，使用 `vp create --no-interactive` 和 `--transition` 时则调用 Bingo 的 `runTemplate` API
 
 如果单体仓库中存在名为 `generators` 或 `tools` 的父目录，新包默认会放在其中。
 
@@ -170,7 +255,9 @@ vp create vite:generator
 
 本地生成器在单体仓库的 `vite.config.ts` 中的 [`create.templates`](/config/create#create-templates) 里声明。这是唯一的事实来源：只有已注册的模板才会出现在 `vp create` 选择器中。
 
-`vp create vite:generator` 会为你注册生成器，在根目录 `vite.config.ts` 的 `create.templates` 中添加一项。例如，在 `generators/my-generator` 中创建名为 `my-generator` 的生成器后，注册方式如下：
+`vp create vite:generator` 会为你注册生成器，在根目录 `vite.config.ts` 的 `create.templates` 中添加一项。
+
+例如，在 `generators/my-generator` 中创建的名为 `my-generator` 的生成器会按以下方式注册：
 
 ```ts
 import { defineConfig } from 'vite-plus';
@@ -190,6 +277,8 @@ export default defineConfig({
 
 重复运行是幂等的（不会出现重复条目），现有的 `create.defaultTemplate` 会被保留。你也可以手动添加条目，例如注册一个不是这样脚手架生成出来的模板。`template` 值可以是生成器工作区的包名，也可以是指向它的相对 `./path`。
 
+<a id="run-a-generator"></a>
+
 ### 运行生成器
 
 在单体仓库中运行 `vp create` 并从模板列表中选择生成器，或者直接传入它的 `name` 条目：
@@ -205,7 +294,7 @@ vp create component
 vp create component -- --name @your-org/button
 ```
 
-当生成器依赖 `bingo` 时，Vite+ 会自动附加 `--skip-requests`，以跳过 Bingo 的外向网络请求（例如 GitHub API 调用）。
+当生成器依赖 `bingo` 时，`vp create` 会追加 `--skip-requests`，以跳过 Bingo 的对外网络请求（例如 GitHub API 调用）。交互式运行还会传入 `--mode setup`，因为否则 Bingo 的 CLI 会在包含 `.git` 的目录中选择过渡模式。`vp create` 拒绝在 `--` 之后使用 `--mode transition`。要更新已有项目，请使用 [`--transition`](#re-apply-a-generator)。
 
 生成器运行后，创建的包会经过常规的单体仓库集成流程：工作区注册、依赖安装和格式化。
 
@@ -217,14 +306,46 @@ vp create component -- --name @your-org/button
 import { createTemplate } from 'bingo';
 import { z } from 'zod';
 
+const packageJsonSchema = z.looseObject({ name: z.string().optional() });
+
+// Bingo reads a file as a string, or as a tuple of its contents and options.
+function readPackageJson(file: unknown) {
+  const contents: unknown = Array.isArray(file) ? file[0] : file;
+  if (typeof contents !== 'string') {
+    return undefined;
+  }
+  try {
+    const result = packageJsonSchema.safeParse(JSON.parse(contents));
+    return result.success ? result.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export default createTemplate({
   options: {
-    name: z.string().describe('包名'),
+    name: z.string().describe('Package name'),
+    packageJson: packageJsonSchema.optional().describe('Existing package.json'),
+  },
+  prepare({ files }) {
+    const packageJson = readPackageJson(files?.['package.json']);
+    return { name: packageJson?.name, packageJson };
   },
   async produce({ options }) {
     return {
       files: {
-        'package.json': JSON.stringify({ name: options.name, version: '0.0.0' }, null, 2),
+        'package.json': JSON.stringify(
+          { name: options.name, version: '0.0.0', ...options.packageJson, type: 'module' },
+          null,
+          2,
+        ),
+        'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true } }, null, 2),
+      },
+    };
+  },
+  async setup({ options }) {
+    return {
+      files: {
         src: {
           'index.ts': `export const name = '${options.name}';\n`,
         },
@@ -234,10 +355,84 @@ export default createTemplate({
 });
 ```
 
-- `options` 使用 Zod schema 定义生成器的提示和标志
-- `produce()` 返回要创建的 [files](https://www.create.bingo/build/concepts/creations#files)，以及可选的生成后要运行的 [scripts](https://www.create.bingo/build/concepts/creations#scripts) 和要向用户打印的 [suggestions](https://www.create.bingo/build/concepts/creations#suggestions)
+- `options` 使用 Zod 模式定义生成器的提示和选项。对于 `packageJson` 等未设置默认值的可选项，Bingo 不会提示输入。
+- `produce()` 返回由模板管理的[文件](https://www.create.bingo/build/concepts/creations#files)，还可返回生成后要运行的[脚本](https://www.create.bingo/build/concepts/creations#scripts)以及向用户打印的[建议](https://www.create.bingo/build/concepts/creations#suggestions)。每次运行都会写入这些文件。
+- [`setup()`](https://www.create.bingo/build/apis/create-template#setup) 返回新项目的初始文件，例如源文件。只有新项目会获得这些文件。
+- [`prepare()`](https://www.create.bingo/build/apis/create-template#prepare) 在使用 `--transition` 时从现有项目推断选项值。此处它会读取 `package.json`，以便 `produce()` 保留项目自己的字段，只设置 `type`。对于模板和项目都会修改的文件，请使用相同的方式。`bin/index.ts` 只会为 `prepare()` 读取 `EXISTING_FILES` 中列出的文件，因此请将 `prepare()` 读取的每个文件都添加到该列表中。
 
 完整模板 API 请参见 [Bingo 文档](https://www.create.bingo/)。
+
+### 重新应用生成器 {#re-apply-a-generator}
+
+更改生成器后，使用 `--transition` 将它重新应用到使用该生成器的项目中。生成器会针对现有文件以 Bingo 的[过渡模式](https://www.create.bingo/execution/#transition-mode)运行：
+
+```bash
+# Re-apply a registered generator to the package in the current directory
+vp create component --transition
+
+# Re-apply it to another package
+vp create component --transition --directory packages/button
+
+# Re-apply it to the workspace root package, from the root
+vp create component --transition --directory .
+
+# Run a generator by its path instead of its create.templates name
+vp create ./tools/component --transition
+
+# Re-apply a generator that the project installs from npm
+vp create @your-org/generator --transition
+```
+
+`vp create` 按以下顺序查找模板名称：
+
+1. `create.templates` 中的条目。
+2. 工作区中的包。
+3. `node_modules` 中的包，从目标包和当前目录向上查找到工作区根目录。`vp create` 先尝试原名称，再尝试带 `create-` 前缀的形式。
+
+已安装的生成器按锁文件中的版本运行。要推广新模板版本，请先更新依赖，再重新应用生成器。
+
+`vp create` 按以下规则选择要更新的包：
+
+- `--directory` 指定相对于当前目录的已有包目录。
+- 未指定 `--directory` 时，使用包含当前目录的包。
+- 在 monorepo 根目录中，交互模式会提示选择包，非交互模式要求指定 `--directory`。传入 `--directory .` 可更新根包。只含 `allowBuilds` 等设置的 `pnpm-workspace.yaml` 不会使项目成为 monorepo。
+- 目标不能是生成器包本身。
+- 目标必须位于工作区的 Git 仓库中。子模块、嵌套仓库或通过符号链接访问的目录不能作为目标。
+
+`--transition` 使用 Git 审查和还原更改，因此项目必须位于没有未提交更改的 Git 仓库中。随后 `vp create` 会：
+
+1. 在包目录中使用 `--mode transition` 运行生成器。
+2. 格式化发生变化的文件。
+3. 列出已更改的文件及新增、修改和删除的文件数量，并对目标包之外的文件更改发出警告。此时生成器已经写入文件。在交互模式下，`vp create` 会询问是保留更改、查看差异还是还原原文件。差异会通过 Git 配置指定的分页器（例如 `core.pager` 或 `GIT_PAGER`）打开，退出分页器后会再次显示提示。取消提示即可还原原文件。使用 `--no-interactive` 时，会直接保留更改，不显示提示。
+4. 如果 `package.json` 有变化，就安装依赖。对于目标包的直接依赖中需要批准的构建脚本，会显示与[新项目](#dependency-build-scripts)相同的提示和指引，可用 `--approve-builds` 批准。安装失败时，`vp create` 会保留更改并以状态码 1 退出。
+
+当生成器因错误退出或被 Ctrl-C 中断时，`vp create` 会还原原文件。交互模式会先询问，让你有机会保留部分结果进行检查。如果生成器移动了 HEAD（例如通过 `git update-ref`），也会执行相同的还原，`vp create` 还会打印将 HEAD 移回原位的 `git reset --soft` 命令。
+
+生成器会覆盖 `produce()` 返回的每个文件，而仅由 `setup()` 返回的文件保持不变。摘要、差异和还原操作都排除运行前已存在的被忽略文件，以及在运行前后都匹配忽略规则的新文件。如果生成器创建文件并添加忽略该文件的规则，`vp create` 会在摘要中列出该文件的路径，并在还原时移除它。文件内容不会存入 Git，也不会显示在差异中。
+
+`vp create` 会在生成器运行后还原 Git 索引，因此生成器暂存的文件仍会作为未暂存的更改保留。请用 `git status` 和 `git diff` 检查结果。若要撤销已保留的过渡更改，在仓库原先没有未提交更改时，`vp create` 会建议执行 `git stash --include-untracked`。使用 `--allow-dirty` 时，则会建议用 `git restore` 从运行前的文件还原。这两条命令都不会移除新近被忽略的文件，请单独删除它们。如果生成器未产生任何更改，`vp create` 会报告该包没有变化。
+
+如果没有指定模板名，交互模式会显示选择器，列出 `create.templates` 中的 Bingo 生成器以及目标包或根目录 `package.json` 依赖的生成器。在 monorepo 根目录中，它会先询问选择哪个包，以便从该包解析已安装的生成器。请将 `prepare()` 无法推断的选项放在 `--` 后面。传入 `--allow-dirty` 即可在存在未提交更改时运行。`vp create` 会在运行前记录这些更改，以便在选择还原时将其恢复。
+
+如果项目 `package.json` 中的仓库与模板 `about.repository` 指定的仓库相同，Bingo 的 CLI 会将项目视为从模板新建的副本。随后它会删除 `.git` 以外的所有文件（包括被忽略的文件），删除本地标签，并修订 HEAD。`vp create` 运行生成器时会设置 Git，使 `git status` 和 `git commit` 失败，从而让 Bingo 在删除任何文件之前停止，并阻止生成器提交。如果已安装生成器的 `package.json` 与目标包指定了相同的 `repository`，`vp create` 也会拒绝运行该生成器。
+
+#### 更新旧生成器 {#update-an-older-generator}
+
+在引入 `--transition` 之前生成的生成器不支持此选项：
+
+- 使用 `--no-interactive` 时，它们会报 `Unknown option '--mode'` 错误。
+- 在交互模式下，它们会将 `--mode transition` 传给 Bingo 的 CLI。随后 Bingo 会用 `produce()` 返回的所有文件覆盖项目，包括源文件。
+
+重新应用生成器前请先更新它：
+
+1. 通过 `vp create vite:generator` 创建一个新生成器，然后将其 `bin/index.ts` 复制到旧生成器中。
+2. 将你在旧 `bin/index.ts` 的 `parseArgs` 中添加的选项复制到新文件的 `templateOptions` 中。
+3. 将源文件等项目创建后会修改的文件从 `produce()` 移到 `setup()` 中。
+4. 添加 `prepare()`，从已有文件推断选项。将它读取的每个文件都添加到 `bin/index.ts` 的 `EXISTING_FILES` 中。
+
+生成器通过 `node` 运行，而它只会在 `node_modules` 之外的文件中移除 TypeScript 类型。请将生成器保留在工作区中，或将发布的生成器的 `bin` 入口编译为 JavaScript，例如使用 `vp pack bin/index.ts`。如果已安装生成器的 `bin` 是 TypeScript 文件，`vp create` 会报错并停止，也不会在选择器中列出这类生成器。
+
+如果已安装的生成器有多个 `bin` 条目且没有一个与包同名，`vp create` 也会停止，因为它无法判断哪个条目会运行生成器。请将依赖更新到支持 `--transition` 的版本。通过 `vp create vite:generator` 创建的生成器只有一个 `bin`。
 
 ## 组织模板
 
@@ -281,7 +476,7 @@ vp create
 └── README.md
 ```
 
-**仅清单。** 当该组织已经发布了独立的 `@org/template-*` 包（或托管在 GitHub 上）时，`@org/create` 就保持为一个轻量索引。
+**仅使用清单。** 如果组织已经发布了独立的 `@org/template-*` 包（或将模板托管在 GitHub 或 GitLab 上），`@org/create` 就只负责提供简明的索引。
 
 ```
 @your-org/create/
@@ -327,10 +522,10 @@ vp create
 每个条目都支持：
 
 | 字段          | 必需 | 说明                                                                                                                                                                                                                                      |
-| ------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`        | 是   | kebab-case 标识符。由 `vp create @org:<name>` 用于直接选择。数组内必须唯一。                                                                                                                              |
 | `description` | 是   | 在选择器中显示的一行描述。                                                                                                                                                                                                  |
-| `template`    | 是   | 一个 npm 指定符（`@org/template-foo`，可选 `@version`）、一个 GitHub URL（`github:user/repo`）、一个 `vite:*` 内置项、一个本地工作区包名，或一个相对于 `@org/create` 根目录解析的相对路径（`./templates/foo`）。 |
+| `template` | 是 | npm 说明符（`@org/template-foo`，可选指定 `@version`）、GitHub 或 GitLab 仓库、内置的 `vite:*` 模板、本地工作区包名，或相对于 `@org/create` 根目录解析的相对路径（`./templates/foo`）。 |
 | `monorepo`    | 否   | 若为 `true`，表示此条目是一个创建单体仓库的模板。在现有单体仓库中运行 `vp create` 时会从选择器中隐藏，行为与内置的 `vite:monorepo` 过滤器一致。                                                      |
 
 无效的清单会直接报错，而不会静默回退——已发布清单的维护者应该能看到出错的字段，例如：`@your-org/create: createConfig.templates[2].template must be a non-empty string`。

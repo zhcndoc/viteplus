@@ -1,12 +1,12 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { types } from 'node:util';
 
 import { ignoreInput, ignoreOutput } from '@voidzero-dev/vite-task-client';
 import type { OxfmtConfig } from 'oxfmt';
 import type { OxlintConfig } from 'oxlint';
-import { resolveConfig, searchForWorkspaceRoot } from 'vite';
 import type {
   Alias,
   InlineConfig as ViteInlineConfig,
@@ -15,22 +15,30 @@ import type {
   ResolvedConfig,
   UserConfig,
 } from 'vite';
+import { resolveConfig, searchForWorkspaceRoot } from 'vite';
+import type { UserConfigFn } from 'vite/pack';
+import type {
+  ConfigEnv,
+  TestProjectConfiguration,
+  UserProjectConfigExport,
+  UserProjectConfigFn,
+  UserWorkspaceConfig,
+} from 'vitest/config';
 import {
   defineConfig as viteDefineConfig,
   defineProject as viteDefineProject,
-  type ConfigEnv,
-  type TestProjectConfiguration,
-  type UserProjectConfigExport,
-  type UserProjectConfigFn,
-  type UserWorkspaceConfig,
 } from 'vitest/config';
 import type { InlineConfig as VitestInlineConfig } from 'vitest/node';
 
+import { withConfigMetadataResolution } from './config-metadata.ts';
 import type { CreateTemplateEntry } from './create/org-manifest.ts';
 import type { PackUserConfig } from './pack.ts';
+import { deferPlugins, rawConfigScope } from './raw-config-scope.ts';
 import type { RunConfig } from './run-config.ts';
 import type { StagedConfig } from './staged-config.ts';
 import { CONFIG_METADATA_ENV, VITEST_VERSION } from './utils/constants.ts';
+import type { JsonObject } from './utils/json-value.ts';
+import { parseJsonObject, isObjectValue } from './utils/json-value.ts';
 import { VITEST_RESOLVER_PACKAGES } from './utils/vitest-ecosystem.ts';
 
 declare module 'vite' {
@@ -62,7 +70,7 @@ declare module 'vite' {
       lint?: boolean;
     };
 
-    pack?: PackUserConfig | PackUserConfig[];
+    pack?: PackUserConfig | Array<PackUserConfig> | UserConfigFn;
 
     /**
      * Default target directory for `vp dev` / `build` / `preview` / `pack`
@@ -101,7 +109,7 @@ declare module 'vite' {
        * `template` resolves like any specifier (a workspace package name, a
        * relative `./path`, a `vite:*` builtin, a GitHub URL, or an npm package).
        */
-      templates?: CreateTemplateEntry[];
+      templates?: Array<CreateTemplateEntry>;
     };
 
     /**
@@ -165,6 +173,7 @@ const vitePlusRequire = createRequire(
  * `pathToFileURL(__filename).href` in the CJS bundle, so it is a valid file URL
  * in both.
  */
+// oxlint-disable-next-line unicorn/prefer-import-meta-properties -- The CommonJS build rewrites import.meta.url for this dual-format module.
 const vitePlusModuleFile = fileURLToPath(import.meta.url);
 
 /**
@@ -188,23 +197,30 @@ function getVitestAnchor(): string | null {
   return vitestAnchor;
 }
 
+function isAliasArray(
+  value: ReadonlyArray<Alias> | Record<string, string> | undefined,
+): value is ReadonlyArray<Alias> {
+  return Array.isArray(value);
+}
+
 // The bundled manifest is fixed for this module's lifetime. Share it across
 // browser entry points and project configs, just like the cached package path.
-let vitestExports: Record<string, unknown> | undefined;
+let vitestExports: JsonObject | undefined;
 function getVitestImportTarget(id: string): string {
   const anchor = getVitestAnchor();
   if (!anchor) {
     throw new Error('Cannot resolve the bundled Vitest package. Reinstall vite-plus.');
   }
-  vitestExports ??= (
-    JSON.parse(readFileSync(anchor, 'utf8')) as {
-      exports: Record<string, unknown>;
+  if (!vitestExports) {
+    const { exports } = parseJsonObject(readFileSync(anchor, 'utf8'));
+    if (!isObjectValue(exports)) {
+      throw new Error('Expected the bundled Vitest manifest to define exports.');
     }
-  ).exports;
+    vitestExports = exports;
+  }
   let target = vitestExports[id === 'vitest' ? '.' : `.${id.slice('vitest'.length)}`];
-  while (target && typeof target === 'object') {
-    const conditions = target as Record<string, unknown>;
-    target = conditions.import ?? conditions.default;
+  while (isObjectValue(target)) {
+    target = target.import ?? target.default;
   }
   if (typeof target !== 'string' || !target.startsWith('./')) {
     throw new Error(`The bundled Vitest has no ESM export for ${id}.`);
@@ -279,8 +295,209 @@ export function isVitestFamilySpecifier(id: string): boolean {
  *     does not throw), which silently yields unreliable coverage — so
  *     [[vitePlusCoverageVersionGuardPlugin]] fails fast on a mismatch instead.
  */
+const PACKAGE_DEPENDENCY_FIELDS = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+] as const;
+
+const CONFIG_FILE_BASENAMES: ReadonlySet<string> = new Set([
+  'vite.config.ts',
+  'vite.config.mts',
+  'vite.config.cts',
+  'vite.config.js',
+  'vite.config.mjs',
+  'vite.config.cjs',
+  'vitest.config.ts',
+  'vitest.config.mts',
+  'vitest.config.cts',
+  'vitest.config.js',
+  'vitest.config.mjs',
+  'vitest.config.cjs',
+  'vitest.workspace.ts',
+  'vitest.workspace.mts',
+  'vitest.workspace.cts',
+  'vitest.workspace.js',
+  'vitest.workspace.mjs',
+  'vitest.workspace.cjs',
+]);
+
+function stripQueryAndHash(filePath: string): string {
+  const queryIndex = filePath.indexOf('?');
+  const hashIndex = filePath.indexOf('#');
+  if (queryIndex === -1 && hashIndex === -1) {
+    return filePath;
+  }
+  if (queryIndex === -1) {
+    return filePath.slice(0, hashIndex);
+  }
+  if (hashIndex === -1) {
+    return filePath.slice(0, queryIndex);
+  }
+  return filePath.slice(0, Math.min(queryIndex, hashIndex));
+}
+
+function isInNodeModules(filePath: string): boolean {
+  return filePath.replaceAll('\\', '/').split('/').includes('node_modules');
+}
+
+function isDirectVitestImport(id: string): boolean {
+  if (id === 'vitest') {
+    return true;
+  }
+  if (!id.startsWith('vitest/')) {
+    return false;
+  }
+  // `vitest/package.json` has no `vite-plus/test/package.json` shim, and
+  // `vitest/internal/*` is used by Vitest's own runtime and browser plumbing.
+  return id !== 'vitest/package.json' && !id.startsWith('vitest/internal/');
+}
+
+function isViteOrVitestConfigFile(filePath: string): boolean {
+  return CONFIG_FILE_BASENAMES.has(basename(filePath.replaceAll('\\', '/')));
+}
+
+function isSyntheticRootImporter(cleanImporter: string, baseRoot: string): boolean {
+  const lower = cleanImporter.toLowerCase();
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+    return true;
+  }
+  return relative(baseRoot, cleanImporter) === '';
+}
+
+function isInsideDirectory(child: string, parent: string): boolean {
+  const rel = relative(parent, child).replaceAll('\\', '/');
+  return rel === '' || (rel !== '..' && !rel.startsWith('../') && !isAbsolute(rel));
+}
+
+function hasPackageDependency(pkg: JsonObject, name: string): boolean {
+  return PACKAGE_DEPENDENCY_FIELDS.some((field) => {
+    const deps = pkg[field];
+    return isObjectValue(deps) && Object.hasOwn(deps, name) && deps[name] !== undefined;
+  });
+}
+
+function readPackageVitestDeclaration(
+  packageJsonPath: string,
+  readFile: (path: string) => string,
+): { hasVitePlus: boolean; hasVitestOrNuxt: boolean } | null {
+  try {
+    const pkg = parseJsonObject(readFile(packageJsonPath));
+    return {
+      hasVitePlus: hasPackageDependency(pkg, 'vite-plus'),
+      hasVitestOrNuxt:
+        hasPackageDependency(pkg, 'vitest') || hasPackageDependency(pkg, '@nuxt/test-utils'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Determine whether a direct `'vitest'` or `'vitest/*'` import from `importer`
+ * should emit a warning: true when an enclosing `package.json` up to the
+ * workspace root declares `vite-plus` and none of them declares `vitest` or
+ * `@nuxt/test-utils`.
+ *
+ * Exported for unit testing.
+ */
+export function shouldWarnDirectVitestImport(
+  importer: string,
+  workspaceRoot: string,
+  dirCache: Map<string, boolean> = new Map(),
+  deps: {
+    existsSync?: (path: string) => boolean;
+    readFileSync?: (path: string) => string;
+    searchForWorkspaceRoot?: (dir: string) => string;
+  } = {},
+): boolean {
+  const startDir = resolve(dirname(importer));
+  const cached = dirCache.get(startDir);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const fileExists = deps.existsSync ?? existsSync;
+  const readFile = deps.readFileSync ?? ((path: string) => readFileSync(path, 'utf8'));
+  const findWorkspaceRoot = deps.searchForWorkspaceRoot ?? searchForWorkspaceRoot;
+
+  const normalizedWorkspaceRoot = resolve(workspaceRoot);
+  const stopDir = isInsideDirectory(startDir, normalizedWorkspaceRoot)
+    ? normalizedWorkspaceRoot
+    : resolve(findWorkspaceRoot(startDir));
+
+  let hasVitePlus = false;
+  let hasVitestOrNuxt = false;
+  let current = startDir;
+  while (true) {
+    const packageJsonPath = join(current, 'package.json');
+    if (fileExists(packageJsonPath)) {
+      const decl = readPackageVitestDeclaration(packageJsonPath, readFile);
+      if (decl) {
+        if (decl.hasVitestOrNuxt) {
+          hasVitestOrNuxt = true;
+          break;
+        }
+        if (decl.hasVitePlus) {
+          hasVitePlus = true;
+        }
+      }
+    }
+    if (relative(stopDir, current) === '') {
+      break;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+
+  const shouldWarn = hasVitePlus && !hasVitestOrNuxt;
+  dirCache.set(startDir, shouldWarn);
+  return shouldWarn;
+}
+
 function vitePlusVitestResolverPlugin(): PluginOption {
   let isVitestServer = false;
+  let rootDir = '';
+  let workspaceRoot = '';
+  const warnedImporters = new Set<string>();
+  const packageDirCache = new Map<string, boolean>();
+
+  function maybeWarnDirectVitestImport(importer: string): void {
+    if (importer.startsWith('\0')) {
+      return;
+    }
+    const cleanImporter = stripQueryAndHash(importer);
+    if (
+      !cleanImporter ||
+      !isAbsolute(cleanImporter) ||
+      isInNodeModules(cleanImporter) ||
+      isViteOrVitestConfigFile(cleanImporter)
+    ) {
+      return;
+    }
+    const baseRoot = rootDir || resolve('.');
+    if (isSyntheticRootImporter(cleanImporter, baseRoot)) {
+      return;
+    }
+    const normalizedImporter = resolve(cleanImporter).replaceAll('\\', '/');
+    if (warnedImporters.has(normalizedImporter)) {
+      return;
+    }
+    workspaceRoot ||= resolve(searchForWorkspaceRoot(baseRoot));
+    if (!shouldWarnDirectVitestImport(cleanImporter, workspaceRoot, packageDirCache)) {
+      return;
+    }
+    warnedImporters.add(normalizedImporter);
+    const relPath = relative(baseRoot, cleanImporter).replaceAll('\\', '/');
+    process.stderr.write(
+      `[vite-plus] Direct "vitest" import in ${relPath}, but "vitest" is not in package.json. Import from "vite-plus/test" instead so TypeScript and strict package managers resolve it reliably.\n`,
+    );
+  }
+
   return {
     name: 'vite-plus:vitest-resolver',
     enforce: 'pre',
@@ -291,6 +508,10 @@ function vitePlusVitestResolverPlugin(): PluginOption {
         // programmatic runners and child projects. A browser test config alone
         // must not redirect application dependencies during `vp dev` or `vp build`.
         isVitestServer = command === 'serve' && !!config.environments?.['__vitest__'];
+        rootDir = resolve(config.root ?? '.');
+        workspaceRoot = '';
+        warnedImporters.clear();
+        packageDirCache.clear();
         if (!isVitestServer || !config.test?.browser?.enabled) {
           return;
         }
@@ -298,10 +519,14 @@ function vitePlusVitestResolverPlugin(): PluginOption {
         // resolver, without user resolveId hooks. Keep its runtime entry points
         // on the same graph as the browser runner in isolated installs.
         const aliases = config.resolve?.alias;
-        const entries: Alias[] = Array.isArray(aliases)
+        const entries: Array<Alias> = isAliasArray(aliases)
           ? [...aliases]
           : Object.entries(aliases ?? {}).map(([find, replacement]) => ({ find, replacement }));
-        const runtimeRequire = createRequire(getVitestAnchor()!);
+        const anchor = getVitestAnchor();
+        if (!anchor) {
+          throw new Error('Cannot resolve the bundled Vitest package. Reinstall vite-plus.');
+        }
+        const runtimeRequire = createRequire(anchor);
         const targets = new Map(
           [
             'vitest',
@@ -344,10 +569,13 @@ function vitePlusVitestResolverPlugin(): PluginOption {
       },
     },
     configResolved(config) {
+      rootDir = config.root;
+      workspaceRoot = '';
       // Vite merges plugin arrays from inherited and referenced configs. Remove
       // duplicate Vite+ hooks before it creates the server's plugin container.
       const seen = new Set<string>();
-      const plugins = config.plugins as Plugin[];
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Vite exposes resolved plugins as readonly; deduplication must preserve the array identity.
+      const plugins = config.plugins as Array<Plugin>;
       const unique = plugins.filter((plugin) => {
         if (!VITE_PLUS_TEST_PLUGIN_NAMES.has(plugin.name)) {
           return true;
@@ -380,6 +608,9 @@ function vitePlusVitestResolverPlugin(): PluginOption {
         // outside the scope of this resolver — let the default resolver handle it.
         if (id.includes('?')) {
           return null;
+        }
+        if (isVitestServer && importer && isDirectVitestImport(id)) {
+          maybeWarnDirectVitestImport(importer);
         }
         // Re-resolve from vite-plus's own (pinned) tree via Vite's resolver so the
         // runner and every imported Vitest module are a single physical instance.
@@ -440,11 +671,11 @@ export const AUTO_INLINE_DEPS: ReadonlyArray<string> = [
  * Callers may share installation results for the same root within one config load.
  */
 export function computeAutoInlineList(
-  existingInline: (string | RegExp)[] | true | undefined,
+  existingInline: Array<string | RegExp> | true | undefined,
   projectRoot: string,
   _createRequire: (from: string) => { resolve: (id: string) => string } = createRequire,
   installedPackages = new Map<string, boolean>(),
-): (string | RegExp)[] | null {
+): Array<string | RegExp> | null {
   // User opted into "inline everything" — don't touch.
   if (existingInline === true) {
     return null;
@@ -454,10 +685,10 @@ export function computeAutoInlineList(
   let projectRequire: ReturnType<typeof _createRequire> | undefined;
   // Start from a copy of the user-supplied array (or a fresh array when
   // none was provided) so the originating user-config object is not mutated.
-  const merged: (string | RegExp)[] = Array.isArray(existingInline) ? [...existingInline] : [];
+  const merged: Array<string | RegExp> = Array.isArray(existingInline) ? [...existingInline] : [];
   for (const pkg of AUTO_INLINE_DEPS) {
     // Skip if already covered by a string or regexp entry.
-    if (merged.some((entry) => entry === pkg || (entry instanceof RegExp && entry.test(pkg)))) {
+    if (merged.some((entry) => entry === pkg || (types.isRegExp(entry) && entry.test(pkg)))) {
       continue;
     }
     let installed = installedPackages.get(pkg);
@@ -489,7 +720,7 @@ function vitePlusAutoInlineMatcherPlugin(): PluginOption {
   let isVitestServer = false;
   const installedByRoot = new Map<string, Map<string, boolean>>();
   type TestConfig = Pick<VitestInlineConfig, 'server'>;
-  function inlineList(existing: (string | RegExp)[] | true | undefined, root: string) {
+  function inlineList(existing: Array<string | RegExp> | true | undefined, root: string) {
     root = resolve(root);
     let installed = installedByRoot.get(root);
     if (!installed) {
@@ -517,7 +748,7 @@ function vitePlusAutoInlineMatcherPlugin(): PluginOption {
       }
       const existing = config.resolve?.noExternal;
       const merged = inlineList(
-        typeof existing === 'string' || existing instanceof RegExp ? [existing] : existing,
+        typeof existing === 'string' || types.isRegExp(existing) ? [existing] : existing,
         projectRoot,
       );
       if (merged !== null) {
@@ -642,8 +873,8 @@ function readInstalledCoverageProviderVersion(
     try {
       const req = _createRequire(anchor);
       const pkgJsonPath = req.resolve(`${providerPackageName}/package.json`);
-      const parsed = JSON.parse(_readFile(pkgJsonPath)) as { version?: string };
-      if (parsed.version) {
+      const parsed = parseJsonObject(_readFile(pkgJsonPath));
+      if (typeof parsed.version === 'string' && parsed.version) {
         return parsed.version;
       }
     } catch {
@@ -863,7 +1094,7 @@ function withoutVitePlusTestPlugins(plugin: PluginOption): PluginOption {
     return plugin.filter(keepUserPlugin).map(withoutVitePlusTestPlugins);
   }
   // Injected plugins are never async, and re-wrapping with `.then` drops own props that tools like Vike look up.
-  if (plugin instanceof Promise) {
+  if (types.isPromise(plugin)) {
     return plugin;
   }
   return plugin && VITE_PLUS_TEST_PLUGIN_NAMES.has(plugin.name) ? false : plugin;
@@ -917,14 +1148,14 @@ function injectPluginIntoProject(project: TestProjectConfiguration): TestProject
   if (typeof project === 'function') {
     const wrapped: UserProjectConfigFn = (env: ConfigEnv) => {
       const result = project(env);
-      if (result instanceof Promise) {
+      if (types.isPromise(result)) {
         return result.then(injectIndependentProject);
       }
       return injectIndependentProject(result);
     };
     return wrapped;
   }
-  if (project instanceof Promise) {
+  if (types.isPromise(project)) {
     return project.then(injectIndependentProject);
   }
   if (typeof project === 'object' && project !== null) {
@@ -960,26 +1191,42 @@ function injectPluginIntoConfig(config: ViteUserConfigExport): ViteUserConfigExp
   if (typeof config === 'function') {
     return (env: ConfigEnv) => {
       const result = config(env);
-      if (result instanceof Promise) {
+      if (types.isPromise(result)) {
         return result.then(injectPlugin);
       }
       return injectPlugin(result);
     };
   }
-  if (config instanceof Promise) {
+  if (types.isPromise(config)) {
     return config.then(injectPlugin);
   }
   return injectPlugin(config);
 }
 
-/**
- * Keep a single generic signature so callback returns receive one contextual
- * config type. Separate sync and async overloads make TypeScript widen nested
- * literals in async callbacks before overload resolution (for example, an
- * Oxlint rule severity of `'warn'` becomes `string`).
- */
-export function defineConfig<T extends ViteUserConfigExport>(config: T): DefinedViteUserConfig<T> {
-  return viteDefineConfig(injectPluginIntoConfig(config)) as DefinedViteUserConfig<T>;
+// Editor hover takes the symbol of a key from the contextual type of its object literal.
+// With `config: T` that type is the literal's own type, which has no JSDoc. An object
+// config therefore takes `UserConfig`, and an undeclared option is an error, as in Vite.
+// The top-level `plugins` also takes the supplied type. Without it, the stricter check
+// that TypeScript applies to a literal rejects the own fields of an inline plugin, and the
+// `{ order, handler }` form of `configureVitest`. Nested plugin lists keep the declared type.
+// `[T]` checks each config form as a whole, so a promise or a union keeps its own type.
+// The callback branch must stay the full union: a generic wrapper that passes its own `T`
+// fails with the function types alone.
+type ConfigInput<T> = [T] extends [UserConfig]
+  ? UserConfig & { [K in keyof T & 'plugins']?: T[K] }
+  : [T] extends [ViteUserConfigFn]
+    ? ViteUserConfigExport
+    : T;
+
+// One signature, because overloads stop `map(defineConfig)` from inferring T and widen
+// nested literals in async callbacks (a rule severity of `'warn'` becomes `string`).
+// With an explicit T, Input defaults to never so the argument must match T. Otherwise
+// TypeScript infers both from the argument.
+export function defineConfig<T extends ViteUserConfigExport, Input extends T = never>(
+  config: [Input] extends [never] ? T : ConfigInput<Input>,
+): DefinedViteUserConfig<T>;
+export function defineConfig(config: ViteUserConfigExport): ViteUserConfigExport {
+  return viteDefineConfig(injectPluginIntoConfig(config));
 }
 
 /**
@@ -992,10 +1239,10 @@ function injectPluginIntoProjectExport(config: UserProjectConfigExport): UserPro
   if (typeof config === 'function') {
     return (env: ConfigEnv) => {
       const result = config(env);
-      return result instanceof Promise ? result.then(injectPlugin) : injectPlugin(result);
+      return types.isPromise(result) ? result.then(injectPlugin) : injectPlugin(result);
     };
   }
-  if (config instanceof Promise) {
+  if (types.isPromise(config)) {
     return config.then(injectPlugin);
   }
   return injectPlugin(config);
@@ -1014,51 +1261,11 @@ export function defineProject(config: Promise<UserWorkspaceConfig>): Promise<Use
 export function defineProject(config: UserProjectConfigFn): UserProjectConfigFn;
 export function defineProject(config: UserProjectConfigExport): UserProjectConfigExport;
 export function defineProject(config: UserProjectConfigExport): UserProjectConfigExport {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Vitest has separate overloads for the members of this validated config union.
   return viteDefineProject(injectPluginIntoProjectExport(config) as never);
 }
 
-// Number of in-flight `withConfigMetadataResolution` calls, and the marker
-// value captured before the first one set it. The marker stays set until the
-// LAST overlapping resolution finishes (e.g. several package configs resolved
-// concurrently in a monorepo), so an async config that reaches `lazyPlugins`
-// while any metadata resolution is still pending is not mistaken for a build.
-let configMetadataDepth = 0;
-let configMetadataSavedValue: string | undefined;
-
-/**
- * Run a config-metadata resolution (a `resolveConfig` call that loads the
- * user's config purely to read a non-plugin block) with the metadata marker
- * set, so any `lazyPlugins` evaluated during it skips the plugin factory.
- *
- * The marker is scoped in time, not by command name: it is set only while at
- * least one resolution is in flight (ref-counted so overlapping/nested
- * resolutions compose) and the prior value is restored afterwards. By the time
- * the task runner spawns a child (a verbatim `vp run` build, a `vp exec`
- * child), the marker is already gone, so those builds correctly load plugins.
- * Keying on the resolution itself — rather than guessing from the command
- * name — also means command aliases (`vp format`) and not-yet-known commands
- * all load plugins.
- */
-export async function withConfigMetadataResolution<T>(fn: () => Promise<T>): Promise<T> {
-  if (configMetadataDepth === 0) {
-    configMetadataSavedValue = process.env[CONFIG_METADATA_ENV];
-    process.env[CONFIG_METADATA_ENV] = '1';
-  }
-  configMetadataDepth++;
-  try {
-    return await fn();
-  } finally {
-    configMetadataDepth--;
-    if (configMetadataDepth === 0) {
-      if (configMetadataSavedValue === undefined) {
-        delete process.env[CONFIG_METADATA_ENV];
-      } else {
-        process.env[CONFIG_METADATA_ENV] = configMetadataSavedValue;
-      }
-      configMetadataSavedValue = undefined;
-    }
-  }
-}
+export { withConfigMetadataResolution };
 
 // The bundled core's internal parameters are not part of its public type
 // contract. Keep this bridge private to the helper.
@@ -1069,7 +1276,7 @@ type ResolveConfigWithInternalOptions = (
   defaultNodeEnv?: string,
   isPreview?: boolean,
   patchConfig?: (config: ResolvedConfig) => void,
-  patchPlugins?: (plugins: Plugin[]) => void,
+  patchPlugins?: (plugins: Array<Plugin>) => void,
   internalOptions?: { rootBase?: string },
 ) => Promise<ResolvedConfig>;
 
@@ -1125,16 +1332,17 @@ export async function resolveConfigFromFile(
   );
 }
 
-export function lazyPlugins(cb: () => PluginOption[]): PluginOption[] | undefined;
-export function lazyPlugins(cb: () => Promise<PluginOption[]>): PluginOption[] | undefined;
 export function lazyPlugins(
-  cb: () => PluginOption[] | Promise<PluginOption[]>,
-): PluginOption[] | undefined {
+  cb: () => Array<PluginOption> | Promise<Array<PluginOption>>,
+): Array<PluginOption> {
   if (process.env[CONFIG_METADATA_ENV] === '1') {
-    return undefined;
+    return [];
+  }
+  if (rawConfigScope.getStore()) {
+    return [deferPlugins(cb)];
   }
   const result = cb();
-  if (result instanceof Promise) {
+  if (types.isPromise(result)) {
     return [result];
   }
   return result;

@@ -40,6 +40,7 @@ vite.config.ts
     "prepare": "vp config"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   },

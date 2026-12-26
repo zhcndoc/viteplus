@@ -2,24 +2,25 @@
 
 ## `vp migrate --no-interactive`
 
-桥接提交构建升级，如同普通的 npm 版本升级
+bridge commit builds upgrade like an ordinary npm version
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 更新为 Vite+ <version>
+◇ Updated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 依赖项：
+• Dependencies:
     vite-plus            0.1.20 → <version>
     vite                        → <version>
     vitest               0.1.20 → <version>
     @vitest/coverage-v8  4.1.6  → <version>
-• 包管理器设置已配置
+• Package manager settings configured
+• Removed `vitest` from pnpm peerDependencyRules: the managed `vitest` is pinned to the real bundled Vitest version
 ```
 
 ## `vpt print-file package.json`
 
-直接依赖项使用与桥接构建相匹配的 catalog
+direct dependencies use catalogs aligned to the bridge build
 
 ```
 {
@@ -36,7 +37,7 @@ VITE+ - Web 的统一工具链
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-catalog 中保存不可变的提交版本
+the catalog holds the immutable commit version
 
 ```
 packages:
@@ -57,25 +58,23 @@ overrides:
 peerDependencyRules:
   allowAny:
     - vite
-    - vitest
   allowedVersions:
     vite: '*'
-    vitest: '*'
 ```
 
 ## `vp migrate --no-interactive`
 
-桥接提交迁移是幂等的
+bridge commit migration is idempotent
 
 ```
-VITE+ - Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-此项目已经在使用 Vite+！祝编码愉快！
+This project is already using Vite+! Happy coding!
 ```
 
 ## `vpt print-file package.json`
 
-重新运行后 package.json 保持不变
+rerun leaves package.json unchanged
 
 ```
 {
@@ -92,7 +91,7 @@ VITE+ - Web 的统一工具链
 
 ## `vpt print-file pnpm-workspace.yaml`
 
-重新运行后 catalog 保持不变
+rerun leaves the catalog unchanged
 
 ```
 packages:
@@ -113,8 +112,6 @@ overrides:
 peerDependencyRules:
   allowAny:
     - vite
-    - vitest
   allowedVersions:
     vite: '*'
-    vitest: '*'
 ```

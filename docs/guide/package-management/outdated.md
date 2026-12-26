@@ -24,7 +24,7 @@ vp outdated -g
 | `--compatible`                 | 仅显示满足兼容范围的版本。                          |                                                                              |
 | `--sort-by <field>`            | 按字段排序结果。                                    |                                                                              |
 | `-g, --global`                 | 检查全局安装的软件包。                              | 需要全局 CLI。使用[全局软件包存储区](./global-packages)。                     |
-| `--concurrency <number>`       | 并行检查的全局软件包数量。                          | 需要 `--global`。必须为正整数。                                              |
+| `--concurrency <number>` | 并行检查全局包的数量。 | 需要 --global。必须为正整数。默认为 15。 |
 
 ## 兼容性
 
@@ -44,7 +44,7 @@ vp outdated -g
 | `--filter <pattern>`           | 7.14.0 或更高版本  | 支持                | 不支持        | 不支持       | 支持   |                                                                           |
 | `-w, --workspace-root`         | 8.1.0 或更高版本   | 支持                | 不支持        | 不支持       | 不支持 |                                                                           |
 | `-P, --prod`                   | 7 或更高版本       | 支持                | 不支持        | 不支持       | 支持   |                                                                           |
-| `-D, --dev`                    | 支持                | 支持                | 不支持        | 不支持       | 不支持 |                                                                           |
+| `-D, --dev` | 支持 | 支持 | 不支持 | 不支持 | 不支持 | pnpm 只检查 devDependencies。 |
 | `--no-optional`                | 7 或更高版本       | 支持                | 不支持        | 不支持       | 支持   |                                                                           |
 | `--compatible`                 | 不支持              | 支持                | 不支持        | 不支持       | 不支持 |                                                                           |
 | `--sort-by <field>`            | 不支持              | 支持                | 不支持        | 不支持       | 不支持 |                                                                           |

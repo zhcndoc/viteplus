@@ -106,8 +106,7 @@ index.mjs
 ℹ entry: ./src/sub/index.ts
 ℹ tsconfig: tsconfig.json
 ℹ Build start
-warn: TypeScript 7.0 does not yet have a stable API and is experimental. Some options will be unavailable.
-ℹ Emit types with typescript@7.0.2
+ℹ Emit types with typescript@<version>
 ℹ dist/index.mjs    <size> kB │ gzip: <size> kB
 ℹ dist/index.d.mts  <size> kB │ gzip: <size> kB
 ℹ 2 files, total: <size> kB
@@ -126,8 +125,7 @@ vp run: cache hit, <duration> saved.
 ℹ entry: ./src/sub/index.ts
 ℹ tsconfig: tsconfig.json
 ℹ Build start
-warn: TypeScript 7.0 does not yet have a stable API and is experimental. Some options will be unavailable.
-ℹ Emit types with typescript@7.0.2
+ℹ Emit types with typescript@<version>
 ℹ dist/index.mjs    <size> kB │ gzip: <size> kB
 ℹ dist/index.d.mts  <size> kB │ gzip: <size> kB
 ℹ 2 files, total: <size> kB

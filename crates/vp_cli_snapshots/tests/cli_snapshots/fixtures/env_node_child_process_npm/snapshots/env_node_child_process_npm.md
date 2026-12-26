@@ -40,5 +40,5 @@ child-process npm 是 devEngines.packageManager 的固定版本
 子进程中的 npm 解析为 vp shim
 
 ```
-<home>/.vite-plus/package_manager/npm/<version>/npm/bin/npm
+<home>/.vite-plus/package_manager/npm/.cache-v1/<version>/r-<key>/npm/bin/npm
 ```

@@ -22,7 +22,7 @@ vp add --filter web react
 | `-E, --save-exact`           | 保存精确的依赖版本。                                    |                                                                                |
 | `--save-catalog-name <name>` | 将依赖保存到指定名称的 catalog。                        |                                                                                |
 | `--save-catalog`             | 将依赖保存到默认 catalog。                              |                                                                                |
-| `--allow-build <names>`      | 允许指定的软件包运行 postinstall 脚本。                  |                                                                                |
+| `--allow-build <names>` | 允许指定的包运行 postinstall 脚本。 | 多个名称用逗号分隔，或重复传入该选项。 |
 | `--ignore-scripts`           | 不运行生命周期脚本。                                    |                                                                                |
 | `--no-optional`              | 不安装 optionalDependencies。                           | 不能与 `--global` 同用。                                                       |
 | `--frozen-lockfile`          | 禁止修改 lockfile。                                     | 不能与 `--global` 同用。优先于更早传入的 `--no-frozen-lockfile`。               |
@@ -30,7 +30,7 @@ vp add --filter web react
 | `--lockfile-only`            | 只更新 lockfile，不执行完整安装。                       | 不能与 `--global` 同用。                                                       |
 | `--prefer-offline`           | 有缓存时优先使用缓存的软件包。                          | 不能与 `--global` 同用。                                                       |
 | `--offline`                  | 只使用缓存中已有的软件包。                              | 不能与 `--global` 同用。                                                       |
-| `-f, --force`                | 请求强制重新安装。                                      | 不能与 `--global` 同用。                                                       |
+| `-f, --force` | 请求强制重新安装。 | 与 `-g` 同用时，还会移除存在命令冲突的受管理软件包。 |
 | `--no-lockfile`              | 跳过读取或生成 lockfile。                               | 不能与 `--global` 同用。                                                       |
 | `--shamefully-hoist`         | 创建扁平的 `node_modules` 布局。                         | 不能与 `--global` 同用。                                                       |
 | `--silent`                   | 隐藏 Vite+ 输出，并请求包管理器以静默模式输出。          | 不能与 `--global` 同用。                                                       |
@@ -39,7 +39,7 @@ vp add --filter web react
 | `--workspace`                | 要求该依赖已存在于 workspace 中。                       |                                                                                |
 | `-g, --global`               | 全局安装。                                              | 需要全局 CLI。使用[全局软件包存储区](./global-packages)。                       |
 | `--node <version>`           | 全局安装使用的 Node.js 版本。                          | 需要 `--global`。                                                              |
-| `--concurrency <number>`     | 并行执行的全局软件包安装数。                            | 需要 `--global`。必须为正整数。                                                |
+| `--concurrency <number>` | 并行安装全局包的数量。 | 需要 --global。必须为正整数。默认为 5。 |
 
 ## 兼容性
 
@@ -53,7 +53,7 @@ vp add --filter web react
 
 | 选项                          | npm             | pnpm             | 经典版 Yarn   | 现代版 Yarn  | Bun            | 备注                                                 |
 | ---------------------------- | --------------- | ---------------- | ------------ | ----------- | -------------- | -------------------------------------------------- |
-| `-P, --save-prod`            | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
+| `-P, --save-prod` | 支持 | 支持 | 支持 | 支持 | 支持 | Yarn 和 1.4.4 之前的 Bun 保留现有条目。 |
 | `-D, --save-dev`             | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
 | `--save-peer`                | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
 | `-O, --save-optional`        | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
@@ -64,13 +64,13 @@ vp add --filter web react
 | `--ignore-scripts`           | 支持              | 支持              | 支持           | 3 或更高版本  | 支持             | 现代版 Yarn 优先采用仅更新 lockfile 模式。           |
 | `--no-optional`              | 支持              | 支持              | 支持           | 不支持        | 支持             |                                                    |
 | `--frozen-lockfile`          | 不支持            | 不支持            | 支持           | 不支持        | 支持             |                                                    |
-| `--no-frozen-lockfile`       | 不支持            | 不支持            | 不支持         | 不支持        | 支持             |                                                    |
+| `--no-frozen-lockfile` | 不支持 | 不支持 | 不支持 | 不支持 | 仅限 CLI | Bun 遵循 `bunfig.toml` 中的 `frozenLockfile`。 |
 | `--lockfile-only`            | 支持              | 支持              | 不支持         | 3 或更高版本  | 支持             |                                                    |
 | `--prefer-offline`           | 支持              | 支持              | 支持           | 不支持        | 1.4.1 或更高版本 |                                                    |
 | `--offline`                  | 支持              | 支持              | 支持           | 不支持        | 1.4.1 或更高版本 |                                                    |
 | `-f, --force`                | 支持              | 支持              | 支持           | 不支持        | 支持             |                                                    |
 | `--no-lockfile`              | 支持              | 支持              | 支持           | 不支持        | 不支持           |                                                    |
-| `--shamefully-hoist`         | 不支持            | 支持              | 不支持         | 不支持        | 不支持           |                                                    |
+| `--shamefully-hoist` | 不支持 | 支持 | 不支持 | 不支持 | 1.4.4 或更高版本 | |
 | `--silent`                   | 支持              | 支持              | 支持           | 不支持        | 支持             |                                                    |
 | `--filter <pattern>`         | 7.14.0 或更高版本 | 支持              | 不支持         | 支持          | 1.4 或更高版本  |                                                    |
 | `-w, --workspace-root`       | 8.1.0 或更高版本  | 支持              | 支持           | 不支持        | 不支持           |                                                    |
@@ -78,6 +78,10 @@ vp add --filter web react
 | `-g, --global`               | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
 | `--node <version>`           | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
 | `--concurrency <number>`     | 支持              | 支持              | 支持           | 支持          | 支持             |                                                    |
+
+同时向 Vite+ 传入 `--offline` 和 `--prefer-offline` 时，它只会将 `--offline` 转发给经典版 Yarn。如果 `.yarnrc` 启用了 `prefer-offline`，Yarn 仍可能从注册表获取缺失的包。
+
+在 Bun 1.4.4 或更高版本中，`--save-prod` 会将现有开发依赖或可选依赖移到 `dependencies`。对于对等依赖，Bun 会将其添加到 `dependencies`，同时保留对等依赖条目。
 
 ## 原生选项
 

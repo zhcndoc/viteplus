@@ -22,7 +22,7 @@ vp install react
 | `--lockfile-only`        | 只更新 lockfile，不执行完整安装。                                            |                                                                                                      |
 | `--prefer-offline`       | 有缓存时优先使用缓存的软件包。                                               |                                                                                                      |
 | `--offline`              | 只使用缓存中已有的软件包。                                                   |                                                                                                      |
-| `-f, --force`            | 请求强制重新安装。                                                          |                                                                                                      |
+| `-f, --force` | 请求强制重新安装。 | 与 `-g` 同用时，还会移除存在命令冲突的受管理软件包。 |
 | `--ignore-scripts`       | 不运行生命周期脚本。                                                        |                                                                                                      |
 | `--no-lockfile`          | 跳过读取或生成 lockfile。                                                    |                                                                                                      |
 | `--fix-lockfile`         | 修复 lockfile 条目。                                                        | 不能与软件包名称一起使用。                                                                          |
@@ -37,13 +37,13 @@ vp install react
 | `--save-catalog`         | 将依赖保存到默认 catalog。                                                  | 需要提供软件包名称。                                                                                |
 | `-g, --global`           | 全局安装。                                                                  | 需要全局 CLI。使用[全局软件包存储区](./global-packages)。需要提供软件包名称。                        |
 | `--node <version>`       | 全局安装使用的 Node.js 版本。                                               | 需要 `--global`。                                                                                   |
-| `--concurrency <number>` | 并行执行的全局软件包安装数。                                                | 需要 `--global`。必须为正整数。                                                                     |
+| `--concurrency <number>` | 并行安装全局包的数量。 | 需要 --global。必须为正整数。默认为 5。 |
 
 ## 兼容性
 
 以下命令介绍项目操作。全局模式请参见[选项](#options)。
 
-- **npm:** `npm install`, or `npm ci` with `--frozen-lockfile` and no package names. With package names: `npm install`.
+- **npm：** 使用 `npm install`。传入 `--frozen-lockfile` 且未指定包名时使用 `npm ci`。再加上 `--lockfile-only` 会运行 `npm ci --dry-run --ignore-scripts`，检查锁文件而不更改 `node_modules`。指定包名时使用 `npm install`。
 - **pnpm:** `pnpm install`. With package names: `pnpm add`.
 - **经典版 Yarn：** `yarn install`。提供软件包名称时使用 `yarn add`。
 - **现代版 Yarn：** `yarn install`。提供软件包名称时使用 `yarn add`。
@@ -52,18 +52,18 @@ vp install react
 | 选项                      | npm                       | pnpm                  | 经典版 Yarn            | 现代版 Yarn            | Bun                              | 备注                                                 |
 | ------------------------ | ------------------------- | --------------------- | --------------------- | --------------------- | -------------------------------- | -------------------------------------------------- |
 | `-P, --prod`             | 支持                      | 支持                  | 支持                  | 提供软件包名称时支持   | 支持                             | 现代版 Yarn 仅在安装模式下发出警告。                 |
-| `-D, --dev`              | 支持                      | 支持                  | 支持                  | 提供软件包名称时支持   | 支持                             |                                                    |
+| `-D, --dev` | 支持 | 支持 | 支持 | 指定包名时 | 支持 | 未指定包名时，pnpm 跳过 dependencies。 |
 | `--no-optional`          | 支持                      | 支持                  | 支持                  | 不支持                | 支持                             |                                                    |
 | `--frozen-lockfile`      | 不提供软件包名称时支持     | 不提供软件包名称时支持 | 支持                  | 不提供软件包名称时支持 | 支持                             |                                                    |
-| `--no-frozen-lockfile`   | 不提供软件包名称时支持     | 不提供软件包名称时支持 | 不提供软件包名称时支持 | 不提供软件包名称时支持 | 支持                             |                                                    |
-| `--lockfile-only`        | 不与 --frozen-lockfile 同用 | 支持                 | 不支持                | 3 或更高版本          | 支持                             | npm 在 CI 模式下忽略此选项。                         |
+| `--no-frozen-lockfile` | 未指定包名时 | 未指定包名时 | 未指定包名时 | 未指定包名时 | 仅限 CLI | Bun 遵循 `bunfig.toml` 中的 `frozenLockfile`。 |
+| `--lockfile-only` | 支持 | 支持 | 不支持 | 3 或更高版本 | 支持 | 与 --frozen-lockfile 同用时，请使用 npm 11.16.0 或更高版本。 |
 | `--prefer-offline`       | 支持                      | 支持                  | 支持                  | 不支持                | 1.4.1 或更高版本                 |                                                    |
 | `--offline`              | 支持                      | 支持                  | 支持                  | 不支持                | 1.4.1 或更高版本                 |                                                    |
 | `-f, --force`            | 不与 --frozen-lockfile 同用 | 支持                 | 支持                  | 不支持                | 支持                             | npm 在 CI 模式下忽略此选项。                         |
 | `--ignore-scripts`       | 支持                      | 支持                  | 支持                  | 2.4 或更高版本        | 支持                             | 现代版 Yarn 优先采用仅更新 lockfile 模式。           |
 | `--no-lockfile`          | 不与 --frozen-lockfile 同用 | 支持                 | 支持                  | 不支持                | 不支持                           | npm 在 CI 模式下忽略此选项。                         |
 | `--fix-lockfile`         | 不支持                    | 支持                  | 不支持                | 4 或更高版本          | 不支持                           |                                                    |
-| `--shamefully-hoist`     | 不支持                    | 支持                  | 不支持                | 不支持                | 不支持                           |                                                    |
+| `--shamefully-hoist` | 不支持 | 支持 | 不支持 | 不支持 | 1.4.4 或更高版本 | |
 | `--resolution-only`      | 不支持                    | 支持                  | 不支持                | 不支持                | 不支持                           |                                                    |
 | `--silent`               | 支持                      | 支持                  | 支持                  | 不支持                | 支持                             |                                                    |
 | `--filter <pattern>`     | 7.14.0 或更高版本          | 支持                  | 不支持                | 支持                  | 安装支持；add 从 1.4 起支持     |                                                    |
@@ -77,6 +77,8 @@ vp install react
 | `--concurrency <number>` | 支持                      | 支持                  | 支持                  | 支持                  | 支持                             |                                                    |
 
 提供软件包名称时，适用 [add](./add) 的兼容性规则。
+
+同时向 Vite+ 传入 `--offline` 和 `--prefer-offline` 时，它只会将 `--offline` 转发给经典版 Yarn。如果 `.yarnrc` 启用了 `prefer-offline`，Yarn 仍可能从注册表获取缺失的包。
 
 ### Git 与远程 Tarball 依赖
 

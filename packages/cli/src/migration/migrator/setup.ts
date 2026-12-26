@@ -1,31 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import * as prompts from '@voidzero-dev/vite-plus-prompts';
+import { log as promptLog } from '@voidzero-dev/vite-plus-prompts';
 import { globSync } from 'tinyglobby';
 import { normalize } from 'verkit';
 import { parse as parseYaml } from 'yaml';
 
-import { type DownloadPackageManagerResult } from '../../../binding/index.js';
+import type { DownloadPackageManagerResult } from '../../../binding/index.js';
 import { SETUP_VP_VERSION } from '../../utils/constants.ts';
+import { isObjectValue } from '../../utils/json-value.ts';
+import type { JsonObject, JsonValue } from '../../utils/json.ts';
 import { editJsonFile } from '../../utils/json.ts';
 import { detectConfigs } from '../detector.ts';
-import { type MigrationReport } from '../report.ts';
+import type { MigrationReport } from '../report.ts';
 import { isPlainRecord, warnMigration } from './shared.ts';
 
+/** Returns whether the project had no package manager pin, so that this call wrote one. */
 export function setPackageManager(
   projectDir: string,
-  downloadPackageManager: DownloadPackageManagerResult,
-) {
+  packageManager: Pick<DownloadPackageManagerResult, 'name' | 'version'>,
+): boolean {
+  let written = false;
   // Set the package manager pin. Compatibility-first rule (rfcs/dev-engines.md):
   // an existing `packageManager` field or `devEngines.packageManager` declaration
   // is the source of truth and is left as-is; otherwise the exact resolved version
   // is written to `devEngines.packageManager` (the recommended standard field).
   editJsonFile<{
     packageManager?: string;
-    devEngines?: { packageManager?: unknown; [key: string]: unknown };
+    devEngines?: JsonObject;
   }>(path.join(projectDir, 'package.json'), (pkg) => {
-    if (!pkg.packageManager && !pkg.devEngines?.packageManager) {
+    if (!declaresPackageManager(pkg)) {
       // Only spread a well-formed object: spreading a malformed devEngines value
       // (string/array) would corrupt the field with numeric index keys
       const devEngines =
@@ -37,17 +41,29 @@ export function setPackageManager(
       pkg.devEngines = {
         ...devEngines,
         packageManager: {
-          name: downloadPackageManager.name,
-          version: downloadPackageManager.version,
+          name: packageManager.name,
+          version: packageManager.version,
           onFail: 'download',
         },
       };
+      written = true;
     }
     return pkg;
   });
+  return written;
 }
 
 export type NodeVersionManagerDetection = { file: 'package.json'; voltaNodeVersion: string };
+
+/** Whether a manifest declares a package manager, which `setPackageManager()` keeps. */
+export function declaresPackageManager(pkg: {
+  packageManager?: JsonValue;
+  devEngines?: JsonValue;
+}): boolean {
+  return Boolean(
+    pkg.packageManager || (isObjectValue(pkg.devEngines) && pkg.devEngines.packageManager),
+  );
+}
 
 /**
  * Detect a Volta node version in package.json for migration.
@@ -89,7 +105,7 @@ function isCompositeActionFile(filePath: string): boolean {
  * Action metadata must declare `runs.using: composite`. Paths are absolute, and
  * filename matching is case-insensitive.
  */
-function collectGithubActionFiles(projectPath: string): string[] {
+function collectGithubActionFiles(projectPath: string): Array<string> {
   const globOptions = {
     cwd: path.join(projectPath, '.github'),
     absolute: true,
@@ -122,14 +138,17 @@ const SETUP_VP_V1_RE =
  *
  * Returns the project-relative paths of the updated files.
  */
-export function migrateSetupVpVersion(projectPath: string, report?: MigrationReport): string[] {
-  const updatedFiles: string[] = [];
+export function migrateSetupVpVersion(
+  projectPath: string,
+  report?: MigrationReport,
+): Array<string> {
+  const updatedFiles: Array<string> = [];
 
   for (const filePath of collectGithubActionFiles(projectPath)) {
     const relativePath = path.relative(projectPath, filePath);
     try {
       const original = fs.readFileSync(filePath, 'utf8');
-      const rewritten = original.replace(
+      const rewritten = original.replaceAll(
         SETUP_VP_V1_RE,
         `$1$2voidzero-dev/setup-vp@${SETUP_VP_VERSION}$2`,
       );
@@ -182,7 +201,7 @@ export function migrateNodeVersionManagerFile(
     report.manualSteps.push('Remove the "volta" field from package.json');
     report.nodeVersionFileMigrated = true;
   } else {
-    prompts.log.info('You can now remove the "volta" field from package.json manually.');
+    promptLog.info('You can now remove the "volta" field from package.json manually.');
   }
   return true;
 }

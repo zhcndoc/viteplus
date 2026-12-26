@@ -58,7 +58,8 @@ class Vp < Formula
       # the normal formula fetch reuses this archive from Homebrew's download cache.
       archive = resource.cached_download
       resource.fetch(verify_download_integrity: false, quiet: true) unless archive.file?
-      if "sha512-#{Digest::SHA512.file(archive).base64digest}" != integrity
+      digest = Digest::SHA512.file(archive).base64digest
+      if "sha512-#{digest}" != integrity
         resource.clear_cache
         raise "Vite+ preview checksum mismatch"
       end
@@ -79,23 +80,23 @@ class Vp < Formula
   # BEGIN RELEASE ASSETS
   on_macos do
     on_arm do
-      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.6.0/vp-aarch64-apple-darwin.tar.gz"
-      sha256 "d081c4ec265bba5862bea9ad3eb9a9becc1b46c88f44f10b334f651508f9aa86"
+      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.12.0/vp-aarch64-apple-darwin.tar.gz"
+      sha256 "a15046c30d09482b484e4faba4fe5e91eabc285e2a62351dff55ab10dad999a9"
     end
     on_intel do
-      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.6.0/vp-x86_64-apple-darwin.tar.gz"
-      sha256 "d9e3c7fda95880bf36b59890f3076b09fec238147867701b9b0980ffa45b1c1d"
+      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.12.0/vp-x86_64-apple-darwin.tar.gz"
+      sha256 "563eb3599d5619d00cd2bc90ec76420857dbbad4efbec6fa7ca877aa89891008"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.6.0/vp-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "730ab94da0d57ebc579015d28611b0850389ff45b66a57a6e7d71589bdfb2458"
+      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.12.0/vp-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "3c0cbc1ea8105ed47a0e06ce4d05113851a1775cf836286a0fb86f3c20947ff8"
     end
     on_intel do
-      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.6.0/vp-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "5716772c289e6b5d814cbeb2824fc3ccbb7c1ce38ca164b2df1b2b07fe8c83cf"
+      url "https://github.com/voidzero-dev/vite-plus/releases/download/v1.12.0/vp-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "ea1b6dd803acc9c4dc4cf61725f62935e926a60925d4f60ff1d77bdd058d4c4d"
     end
   end
   # END RELEASE ASSETS
@@ -103,7 +104,8 @@ class Vp < Formula
   if preview_ref
     os = OS.mac? ? "darwin" : "linux"
     arch = Hardware::CPU.arm? ? "arm64" : "x64"
-    platform = "#{os}-#{arch}#{"-gnu" if OS.linux?}"
+    gnu_suffix = "-gnu" if OS.linux?
+    platform = "#{os}-#{arch}#{gnu_suffix}"
     preview = Preview.resolve(preview_ref, platform)
     url preview.fetch(:url)
     version preview.fetch(:version)

@@ -3,21 +3,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { styleText } from 'node:util';
 
-import * as prompts from '@voidzero-dev/vite-plus-prompts';
+import { log as promptLog } from '@voidzero-dev/vite-plus-prompts';
 
 import { parseSync } from '../../../binding/index.js';
-import { type WorkspacePackage } from '../../types/index.ts';
+import type { WorkspacePackage } from '../../types/index.ts';
+import { confirm as promptConfirm } from '../../utils/cli-prompts.ts';
+import { errorCode } from '../../utils/error.ts';
 import { readNearestPackageJson } from '../../utils/package.ts';
-import { cancelAndExit } from '../../utils/prompts.ts';
 import { SCRIPT_EXTENSIONS, WATCH_OPTIONS_WITH_VALUE } from '../../vpx-script.ts';
+import type {
+  ScriptRunnerCommandRewrite,
+  ScriptRunnerDetectionOptions,
+  ScriptRunnerMigration,
+} from '../migrator.ts';
 import {
   detectScriptRunnerProject,
   migrateScriptRunnerToVpx,
   rewriteScriptRunnerCommand,
-  type ScriptRunnerCommandRewrite,
-  type ScriptRunnerMigration,
 } from '../migrator.ts';
-import { type MigrationReport } from '../report.ts';
+import type { MigrationReport } from '../report.ts';
+import { lookupSetting, MODULE_REFERENCE_START } from './shared.ts';
 
 // tsx in command position: `tsx a.ts`, `npx tsx`, `--import tsx`, `--import=tsx`,
 // `-r tsx/cjs`, `node_modules\.bin\tsx.cmd`, or inside a quoted command, in any case, as
@@ -64,8 +69,7 @@ const TSX_LOADER_FLAG =
 // loader flag, as in `nodeArguments: ['--import=tsx']` or `['--import', 'tsx']`.
 const TSX_CODE_REFERENCE = new RegExp(
   [
-    /(?:\bfrom|\bimport|\bimport\.meta\.resolve|\brequire(?:\.resolve)?)\s*\(?\s*(?:\/\*[\s\S]*?\*\/\s*)*['"`]tsx(?:\/[^'"`]*)?['"`]/
-      .source,
+    MODULE_REFERENCE_START + /tsx(?:\/[^'"`]*)?['"`]/.source,
     /['"`](?:npx |pnpm (?:exec )?|yarn |bunx )?tsx\s/.source,
     /\(\s*\[?\s*['"`]tsx['"`]\s*[,)\]]/.source,
     TSX_LOADER_FLAG.source,
@@ -121,7 +125,7 @@ const EXPORT_ASSIGNMENT = /(?:^|;)\s*export\s*=/m;
 // A relative `require()` of a JavaScript path, which tsx also resolves to TypeScript.
 const RELATIVE_REQUIRE =
   /(?<![.\w$])require\s*\(\s*['"`](\.{1,2}\/[^'"`]+?)\.(js|cjs|mjs|jsx)['"`]/g;
-const TYPESCRIPT_EXTENSIONS: Record<string, readonly string[]> = {
+const TYPESCRIPT_EXTENSIONS = {
   js: ['ts', 'tsx'],
   cjs: ['cts'],
   mjs: ['mts'],
@@ -153,15 +157,19 @@ export function rewriteTsxCommand(command: string, cwd?: string): TsxCommandRewr
   return rewriteScriptRunnerCommand(TSX_RUNNER, command, cwd);
 }
 
-export function detectTsxProject(rootDir: string, packages?: readonly WorkspacePackage[]): boolean {
-  return detectScriptRunnerProject(TSX_RUNNER, rootDir, packages);
+export function detectTsxProject(
+  rootDir: string,
+  packages?: ReadonlyArray<WorkspacePackage>,
+  options?: ScriptRunnerDetectionOptions,
+): boolean {
+  return detectScriptRunnerProject(TSX_RUNNER, rootDir, packages, options);
 }
 
 export function migrateTsxToVpx(
   rootDir: string,
-  packages?: readonly WorkspacePackage[],
+  packages?: ReadonlyArray<WorkspacePackage>,
   report?: MigrationReport,
-): { changed: boolean; dependencyRemoved: boolean } {
+) {
   const result = migrateScriptRunnerToVpx(TSX_RUNNER, rootDir, packages, report);
   if (report && result.scriptsChanged) {
     report.tsxMigrated = true;
@@ -173,7 +181,7 @@ export function migrateTsxToVpx(
  * Why environment assignments keep tsx for the command they apply to, or undefined.
  * Names match in any case, as on Windows.
  */
-function envKeepReason(assignments: readonly string[]): string | undefined {
+function envKeepReason(assignments: ReadonlyArray<string>): string | undefined {
   if (
     assignments.some((value) => /^NODE_OPTIONS=/i.test(value) && TSX_COMMAND.test(value.slice(13)))
   ) {
@@ -210,7 +218,7 @@ export function typescriptScriptKeepReason(
     source = fs.readFileSync(file, 'utf8');
   } catch (error) {
     // A file that an earlier command generates cannot be checked yet.
-    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+    return errorCode(error) === 'ENOENT'
       ? `\`${script}\` does not exist yet, so vp migrate cannot check it`
       : undefined;
   }
@@ -219,7 +227,9 @@ export function typescriptScriptKeepReason(
       const resolve = (ext: string) => path.resolve(path.dirname(file), `${base}.${ext}`);
       const typescript = fs.existsSync(resolve(extension))
         ? undefined
-        : TYPESCRIPT_EXTENSIONS[extension].find((ext) => fs.existsSync(resolve(ext)));
+        : lookupSetting(TYPESCRIPT_EXTENSIONS, extension)?.find((ext) =>
+            fs.existsSync(resolve(ext)),
+          );
       if (typescript) {
         return `\`${script}\` requires \`${base}.${extension}\`, which only ${runner} resolves to \`${base}.${typescript}\`; write the TypeScript extension`;
       }
@@ -243,7 +253,7 @@ export function typescriptScriptKeepReason(
 }
 
 /** `source` without comments; a string that only looks like one, as in `'http://x'`, stays. */
-function stripComments(source: string): string {
+export function stripComments(source: string): string {
   return source.replaceAll(
     /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
     (_, string: string | undefined) => string ?? '',
@@ -409,7 +419,7 @@ function codeUsesTsx(content: string, file: string): boolean {
 
 export async function confirmTsxMigration(interactive: boolean): Promise<boolean> {
   if (interactive) {
-    const confirmed = await prompts.confirm({
+    return await promptConfirm({
       message:
         'Migrate tsx scripts to Vite+?\n  ' +
         styleText(
@@ -418,11 +428,7 @@ export async function confirmTsxMigration(interactive: boolean): Promise<boolean
         ),
       initialValue: true,
     });
-    if (prompts.isCancel(confirmed)) {
-      cancelAndExit();
-    }
-    return confirmed;
   }
-  prompts.log.info('tsx scripts detected. Auto-migrating to Vite+...');
+  promptLog.info('tsx scripts detected. Auto-migrating to Vite+...');
   return true;
 }

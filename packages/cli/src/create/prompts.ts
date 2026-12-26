@@ -1,50 +1,51 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import * as prompts from '@voidzero-dev/vite-plus-prompts';
+import { log } from '@voidzero-dev/vite-plus-prompts';
 import validateNpmPackageName from 'validate-npm-package-name';
 
-import { cancelAndExit } from '../utils/prompts.ts';
+import { cancelAndExit, select, text } from '../utils/cli-prompts.ts';
 import { accent } from '../utils/terminal.ts';
 import { getRandomProjectName } from './random-name.ts';
+import { findExistingProjectMarker, hasOnlyIgnorableEntries } from './staging.ts';
 import { getProjectDirFromPackageName } from './utils.ts';
 
 export async function promptPackageNameAndTargetDir(
   defaultPackageName: string,
-  interactive?: boolean,
-) {
-  let packageName: string;
-  let targetDir: string;
-
-  if (interactive) {
-    const selected = await prompts.text({
-      message: 'Package name:',
-      placeholder: defaultPackageName,
-      defaultValue: defaultPackageName,
-      validate: (value) => {
-        if (value == null || value.length === 0) {
-          return undefined;
-        }
-        const result = value ? validateNpmPackageName(value) : null;
-        if (result?.validForNewPackages) {
-          return undefined;
-        }
-        return result?.errors?.[0] ?? result?.warnings?.[0] ?? 'Invalid package name';
-      },
-    });
-    if (prompts.isCancel(selected)) {
-      cancelAndExit();
-    }
-    packageName = selected;
-    targetDir = getProjectDirFromPackageName(packageName);
-  } else {
-    // --no-interactive: use default
-    packageName = defaultPackageName;
-    targetDir = getProjectDirFromPackageName(packageName);
-    prompts.log.info(`Using default package name: ${accent(packageName)}`);
+  { interactive, allowCurrentDir }: { interactive: boolean; allowCurrentDir: boolean },
+): Promise<{ packageName: string; targetDir: string }> {
+  function isCurrentDir(value: string): boolean {
+    return allowCurrentDir && value.trim() === '.';
   }
 
-  return { packageName, targetDir };
+  let packageName = defaultPackageName;
+  if (interactive) {
+    packageName = await text({
+      message: allowCurrentDir
+        ? 'Package name (or "." for the current directory):'
+        : 'Package name:',
+      placeholder: defaultPackageName,
+      defaultValue: defaultPackageName,
+      validate(value) {
+        if (!value || isCurrentDir(value)) {
+          return undefined;
+        }
+        const result = validateNpmPackageName(value);
+        if (result.validForNewPackages) {
+          return undefined;
+        }
+        return result.errors?.[0] ?? result.warnings?.[0] ?? 'Invalid package name';
+      },
+    });
+    if (isCurrentDir(packageName)) {
+      // As with --directory ., the caller derives the package name from cwd.
+      return { packageName: '', targetDir: '.' };
+    }
+  } else {
+    log.info(`Using default package name: ${accent(packageName)}`);
+  }
+
+  return { packageName, targetDir: getProjectDirFromPackageName(packageName) };
 }
 
 export async function promptTargetDir(
@@ -55,19 +56,16 @@ export async function promptTargetDir(
   let targetDir: string;
 
   if (interactive) {
-    const selected = await prompts.text({
+    const selected = await text({
       message: 'Target directory:',
       placeholder: defaultTargetDir,
       defaultValue: defaultTargetDir,
       validate: (value) => validateTargetDir(value ?? defaultTargetDir, options?.cwd).error,
     });
-    if (prompts.isCancel(selected)) {
-      cancelAndExit();
-    }
     targetDir = validateTargetDir(selected ?? defaultTargetDir, options?.cwd).directory;
   } else {
     targetDir = validateTargetDir(defaultTargetDir, options?.cwd).directory;
-    prompts.log.info(`Using default target directory: ${accent(targetDir)}`);
+    log.info(`Using default target directory: ${accent(targetDir)}`);
   }
 
   return targetDir;
@@ -85,7 +83,43 @@ export function suggestAvailableTargetDir(defaultTargetDir: string, cwd: string)
   return suggestedTargetDir;
 }
 
-function describeExistingTarget(projectDirFullPath: string, stats: fs.Stats) {
+/**
+ * Select the new project from existing packages that the template replaced. Without a prompt,
+ * select none: the template can also replace a sibling package, which must not be migrated.
+ */
+export async function selectReplacedPackage(
+  replacedDirs: Array<string>,
+  interactive?: boolean,
+): Promise<string | undefined> {
+  if (!interactive) {
+    log.warn(
+      `Skipped the Vite+ setup because the template created no new package and replaced ${replacedDirs.map((dir) => accent(dir)).join(', ')}.\n` +
+        `To set up a replaced package, pass its directory as the first template argument or use ${accent('--interactive')}.`,
+    );
+    return undefined;
+  }
+  const selected = await select({
+    message: 'The template replaced existing packages. Which one is the new project?',
+    options: [
+      ...replacedDirs.map((dir) => ({ label: dir, value: dir })),
+      { label: 'None of them', value: '', hint: 'Skip the Vite+ setup' },
+    ],
+    testId: 'replaced-package',
+  });
+  return selected || undefined;
+}
+
+interface CheckProjectDirOptions {
+  /**
+   * Whether the template can be scaffolded around existing files: Vite+
+   * scaffolds it elsewhere and copies it in without replacing a file.
+   */
+  canKeepExisting?: boolean;
+  /** `--keep-existing`: keep the existing files without asking. */
+  keepExisting?: boolean;
+}
+
+function describeExistingTarget(projectDirFullPath: string, stats: fs.BigIntStats) {
   if (stats.isSymbolicLink()) {
     let linkedPath: string;
     try {
@@ -123,28 +157,62 @@ function stripTrailingPathSeparators(targetPath: string) {
   return targetPath.slice(0, end);
 }
 
-export async function checkProjectDirExists(projectDirFullPath: string, interactive?: boolean) {
+/**
+ * Make sure the project directory can be scaffolded into.
+ *
+ * Returns `true` when the directory has files that the scaffold must keep.
+ */
+export async function checkProjectDirExists(
+  projectDirFullPath: string,
+  interactive?: boolean,
+  options?: CheckProjectDirOptions,
+): Promise<boolean> {
   const targetPath = stripTrailingPathSeparators(projectDirFullPath);
-  const stats = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+  const stats = lstatTargetEntry(targetPath);
   if (!stats || (stats.isDirectory() && isEmpty(targetPath))) {
-    return;
+    return false;
+  }
+  const canKeepExisting = options?.canKeepExisting === true && stats.isDirectory();
+  const projectMarker = canKeepExisting ? findExistingProjectMarker(targetPath) : undefined;
+  const offerKeep = canKeepExisting && projectMarker === undefined;
+  if (projectMarker) {
+    log.info(
+      `Target directory "${targetPath}" already has ${projectMarker}. Run ${accent('vp migrate')} there to add Vite+ to an existing project`,
+    );
+    if (options?.keepExisting) {
+      cancelAndExit(`The --keep-existing option cannot scaffold into an existing project`, 1);
+    }
+  }
+  // Operating system metadata such as `.DS_Store` never collides with a template.
+  if (offerKeep && (options?.keepExisting || hasOnlyIgnorableEntries(fs.readdirSync(targetPath)))) {
+    return true;
   }
   const { description, removeLabel } = describeExistingTarget(targetPath, stats);
   if (!interactive) {
-    prompts.log.info(
-      'Use --directory to specify a different location or remove the directory first',
+    log.info(
+      offerKeep
+        ? 'Pass --keep-existing to scaffold without replacing existing files, or use --directory to specify a different location'
+        : 'Use --directory to specify a different location or remove the directory first',
     );
     cancelAndExit(description, 1);
   }
 
   // Handle an existing target that cannot be reused as-is.
-  const overwrite = await prompts.select({
+  const overwrite = await select({
     message: `${description}. Please choose how to proceed:`,
     options: [
       {
         label: 'Cancel operation',
         value: 'no',
       },
+      ...(offerKeep
+        ? [
+            {
+              label: 'Keep existing files and continue',
+              value: 'keep',
+            },
+          ]
+        : []),
       {
         label: removeLabel,
         value: 'yes',
@@ -152,17 +220,16 @@ export async function checkProjectDirExists(projectDirFullPath: string, interact
     ],
   });
 
-  if (prompts.isCancel(overwrite)) {
-    cancelAndExit();
-  }
-
   switch (overwrite) {
     case 'yes':
       clearTargetPath(targetPath, stats);
       break;
+    case 'keep':
+      return true;
     case 'no':
       cancelAndExit();
   }
+  return false;
 }
 
 function isEmpty(path: string) {
@@ -170,7 +237,15 @@ function isEmpty(path: string) {
   return files.length === 0 || (files.length === 1 && files[0] === '.git');
 }
 
-function isSameTargetEntry(expected: fs.Stats, actual: fs.Stats) {
+/**
+ * Read the stats that identify a target entry. NTFS file IDs are 64-bit, and
+ * two different IDs above 2^53 can become the same `ino` number.
+ */
+function lstatTargetEntry(targetPath: string) {
+  return fs.lstatSync(targetPath, { bigint: true, throwIfNoEntry: false });
+}
+
+function isSameTargetEntry(expected: fs.BigIntStats, actual: fs.BigIntStats) {
   return (
     expected.dev === actual.dev &&
     expected.ino === actual.ino &&
@@ -179,8 +254,12 @@ function isSameTargetEntry(expected: fs.Stats, actual: fs.Stats) {
   );
 }
 
-function getUnchangedTargetStats(targetPath: string, expected: fs.Stats, cleanupStarted = false) {
-  const stats = fs.lstatSync(targetPath, { throwIfNoEntry: false });
+function getUnchangedTargetStats(
+  targetPath: string,
+  expected: fs.BigIntStats,
+  cleanupStarted = false,
+) {
+  const stats = lstatTargetEntry(targetPath);
   if (!stats) {
     return undefined;
   }
@@ -194,7 +273,7 @@ function getUnchangedTargetStats(targetPath: string, expected: fs.Stats, cleanup
   return stats;
 }
 
-function clearTargetPath(targetPath: string, expectedStats: fs.Stats) {
+function clearTargetPath(targetPath: string, expectedStats: fs.BigIntStats) {
   const strippedTargetPath = stripTrailingPathSeparators(targetPath);
   const stats = getUnchangedTargetStats(strippedTargetPath, expectedStats);
   if (!stats) {
@@ -223,7 +302,7 @@ export function isTargetDirAvailable(projectDirFullPath: string) {
   return !stats || (stats.isDirectory() && isEmpty(targetPath));
 }
 
-function validateTargetDir(input?: string, cwd?: string): { directory: string; error?: string } {
+function validateTargetDir(input?: string, cwd?: string) {
   const value = input?.trim() ?? '';
   if (!value) {
     return { directory: '', error: 'Target directory is required' };
@@ -236,7 +315,7 @@ function validateTargetDir(input?: string, cwd?: string): { directory: string; e
   if (path.isAbsolute(targetDir)) {
     return { directory: '', error: 'Absolute path is not allowed' };
   }
-  if (targetDir.includes('..')) {
+  if (targetDir.split(/[\\/]/).includes('..')) {
     return { directory: '', error: 'Relative path contains ".." which is not allowed' };
   }
   if (cwd && !isTargetDirAvailable(path.join(cwd, targetDir))) {

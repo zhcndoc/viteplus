@@ -13,6 +13,7 @@
  * 5. plugins/reporter.ts: Suppress redundant "vite v<version>" native reporter line
  * 6. config.ts: Suppress the native-loader notice and support an explicit root base
  * 7. rolldown.dts.config.ts: Keep Rolldown's runtime chunk out of declaration output
+ * 8. rolldown.dts.config.ts: Accept the renamed declaration of Vite's WebSocketServer
  */
 
 import { execFileSync } from 'node:child_process';
@@ -39,12 +40,12 @@ function replaceInFile(
   search: string,
   replacement: string,
 ): 'patched' | 'already' {
-  const content = readFileSync(filePath, 'utf-8');
+  const content = readFileSync(filePath, 'utf8');
   const newContent = replaceInSource(filePath, content, search, replacement);
   if (content === newContent) {
     return 'already';
   }
-  writeFileSync(filePath, newContent, 'utf-8');
+  writeFileSync(filePath, newContent, 'utf8');
   return 'patched';
 }
 
@@ -70,12 +71,12 @@ function replaceInSource(
 }
 
 function removeAnyInFile(filePath: string, searches: Array<string | RegExp>): 'patched' {
-  const content = readFileSync(filePath, 'utf-8');
+  const content = readFileSync(filePath, 'utf8');
   for (const search of searches) {
     if (typeof search === 'string') {
       if (content.includes(search)) {
         const newContent = content.replace(search, '');
-        writeFileSync(filePath, newContent, 'utf-8');
+        writeFileSync(filePath, newContent, 'utf8');
         return 'patched';
       }
       continue;
@@ -83,7 +84,7 @@ function removeAnyInFile(filePath: string, searches: Array<string | RegExp>): 'p
 
     if (search.test(content)) {
       const newContent = content.replace(search, '');
-      writeFileSync(filePath, newContent, 'utf-8');
+      writeFileSync(filePath, newContent, 'utf8');
       return 'patched';
     }
   }
@@ -215,7 +216,7 @@ export function brandVite(rootDir: string = process.cwd()): void {
   // `nativeIncompatibilities` list empty and no warning is emitted. The `false`
   // guard keeps the import referenced so the type-check stays clean.
   const configFile = join(nodeDir, 'config.ts');
-  const configSource = readFileSync(configFile, 'utf-8');
+  const configSource = readFileSync(configFile, 'utf8');
   // Validate both config patches in memory before writing either edit.
   const configWithoutNotice = replaceInSource(
     configFile,
@@ -225,7 +226,7 @@ export function brandVite(rootDir: string = process.cwd()): void {
   );
   const patchedConfig = patchViteConfig(configWithoutNotice);
   if (patchedConfig !== configSource) {
-    writeFileSync(configFile, patchedConfig, 'utf-8');
+    writeFileSync(configFile, patchedConfig, 'utf8');
   }
   logPatch(
     'config.ts',
@@ -248,6 +249,20 @@ export function brandVite(rootDir: string = process.cwd()): void {
         ? 'chunks/[name].js'
         : 'chunks/[name].d.ts'
     },`,
+    ),
+  );
+
+  // 8. rolldown.dts.config.ts: rolldown-plugin-dts 0.30.3 renames Vite's own
+  // `WebSocketServer` interface to `WebSocketServer$1`, because the bundled `ws`
+  // types declare a `WebSocketServer` member in `namespace WebSocket`. The public
+  // export keeps its name, so accept it like Vite's other declared names.
+  logPatch(
+    'rolldown.dts.config.ts',
+    'Accepted the renamed WebSocketServer declaration',
+    replaceInFile(
+      dtsConfigFile,
+      "  'MinimalPluginContext',\n  'ServerOptions',\n",
+      "  'MinimalPluginContext',\n  'ServerOptions',\n  'WebSocketServer',\n",
     ),
   );
 

@@ -48,12 +48,18 @@ Bundles all CLI entry points using tsdown (configured in `tsdown.config.ts`). Th
 
 **ESM build** — bundles all entry points to `dist/`:
 
-- Public API entries: `bin`, `index`, `define-config`, `fmt`, `lint`, `pack`, `pack-bin`
+- Public API entries: `bin`, `index`, `define-config`, `config`, `fmt`, `lint`, `pack`, `pack-bin`
 - Global command entries: `create`, `migrate`, `version`, `config`, `hooks`, `mcp`, `staged`
 - All third-party dependencies are inlined at build time
 - Only packages that must be resolved at runtime stay external (NAPI binding, `vite`, `vitest`, `oxfmt`, `oxlint`)
 - Code splitting creates shared chunks for code used by multiple entries
 - DTS (`.d.ts`) files are generated for all entries
+
+Keep `vite-plus/config` independent of the main entry. `loadUserConfig` can read
+selected literal fields without importing Vite or Vitest. It imports Vite's
+`loadConfigFromFile` on demand for dynamic configs and full reads. The entry
+uses the default export condition so tools can resolve the project's copy with
+`createRequire` before importing it.
 
 **CJS build** — produces dual-format output for:
 
@@ -345,6 +351,10 @@ Native bindings are published as separate platform packages for optimal install 
 | Windows x64       | `@voidzero-dev/vite-plus-win32-x64-msvc`   |
 
 These are automatically installed via `optionalDependencies` based on the user's platform. `publish-native-addons.ts` injects the exact-pinned entries into both `vite-plus` (via napi-rs prePublish) and `@voidzero-dev/vite-plus-core` during publish; the committed package.json files carry none of them.
+
+The release build runs `generate-rust-license.ts` for each target. It writes the `LICENSE` file of the platform packages and the release archives, with the license texts of the Rust crates that Cargo links for that target. The release publishes the same file next to `vp-setup.exe`.
+
+Some crates ship without a license file. For each such crate version, and for linked code outside Cargo's dependency graph, `rust-notices.json` lists the upstream notice files and has a reviewed copy of each text. If a dependency upgrade adds a crate or version, or if a text is missing, the `Lint` job fails. Run `node packages/cli/update-rust-notices.ts`, which copies the license files from the commit that the crate was published from, and review the diff. If the source repository has no license file either, add the entry by hand. State what the manifest declares, and do not write a copyright line that upstream does not have.
 
 See `publish-native-addons.ts` for the publishing pipeline.
 

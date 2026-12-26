@@ -15,6 +15,8 @@ VITE+ - The Unified Toolchain for the Web
 • Node <version>  pnpm <version>
 ✓ Dependencies installed in <duration>
 • 1 config update applied
+! Warnings:
+  - pnpm skipped build scripts for esbuild. Run `vp pm approve-builds` to approve or deny them.
 ```
 
 ## `vpt replace-file-content pnpm-workspace.yaml vite@*: vite:`
@@ -27,6 +29,8 @@ VITE+ - The Unified Toolchain for the Web
 修复前的形态：在精确固定的 catalog alias 上使用裸 override key
 
 ```
+allowBuilds:
+  esbuild: set this to true or false
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@<version>
   vite-plus: <version>
@@ -75,6 +79,8 @@ VITE+ - The Unified Toolchain for the Web
 裸 key 被带范围的 key 替换
 
 ```
+allowBuilds:
+  esbuild: set this to true or false
 catalog:
   vite: npm:@voidzero-dev/vite-plus-core@<version>
   vite-plus: <version>

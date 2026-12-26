@@ -118,34 +118,27 @@ cache=C:\Tools\vite-plus\cache
 
 ```
 crates/vp_trampoline/
-├── Cargo.toml           # Package settings and release profile
-├── Cargo.lock           # Lockfile for this standalone crate
-├── .cargo/
-│   └── config.toml      # build-std and artifact directory settings
-├── src/
-│   ├── main.rs          # Entry points and portable implementation
-│   ├── win.rs           # Raw Win32 code for the no_main entry point
-│   └── cmdline.rs       # Portable parsers and tests
+├── Cargo.toml           # Package settings
+└── src/
+    ├── main.rs          # Runtime selection and portable implementation
+    ├── win.rs           # Raw Win32 implementation
+    ├── win/startup.rs   # MSVC entry point, allocator, and panic handler
+    └── cmdline.rs       # Portable parsers and tests
 ```
 
-根目录的 `Cargo.toml` 会将此 crate 排除在工作区之外。由于以下两个原因，该 crate 必须位于工作区之外：
+Vite+ 会为每个工具复制一份 shim。为了让每个副本保持小巧，[工作区](../Cargo.toml)为 `vp_trampoline` 设置了 `opt-level = "z"`，并在发布构建中使用 `lto = "fat"`、`codegen-units = 1`、`strip = "symbols"` 和 `panic = "abort"`。
 
-- 发布配置将 `panic` 设置为 `"immediate-abort"`。Cargo 会忽略按软件包设置的配置覆盖中的 `panic`。因此，该 crate 需要单独的配置。
-- 该 crate 本地的 `.cargo/config.toml` 启用了 build-std。Cargo 只有在从 crate 目录运行时才会读取此文件。
-
-在仓库根目录中运行：
+在 Windows 上，使用稳定版 Rust 从工作区根目录构建 shim。
 
 ```bash
-node packages/tools/src/build-trampoline.ts --release [--target <triple>]
+cargo build --release -p vp_trampoline
 ```
-
-crate 配置会将构建产物存储在仓库的 `target/` 目录中。它设置 `target-dir = "../../target"`。CI 和 `install-global-cli` 会在与工作区二进制文件相同的目录中查找 `vp-shim.exe`。构建使用固定版本的 nightly 工具链和 `rust-src` 组件。仓库的 `rust-toolchain.toml` 提供这两项内容。
 
 ### 跳板二进制文件
 
-跳板没有外部依赖。它将所有 Win32 调用声明为来自 KERNEL32 的原始 `extern "system"` 函数。因此，它不使用 `windows` 或 `windows-core` crate。它也不使用 `core::fmt`。诊断信息使用 `WriteFile` 和一个小型十进制格式化器。
+跳板程序没有 Cargo 依赖。它使用 `extern "system"` 声明所需的 KERNEL32 中的 Win32 函数。诊断信息使用 `WriteFile` 和一个小型十进制格式化器。
 
-在 Windows 上，二进制文件使用 `#![no_main]` 并导出 `mainCRTStartup`。因此，CRT 启动过程和 `std` 运行时不会初始化。`src/win.rs` 使用以下流程：
+在 Windows 上，`win::run` 执行以下步骤。
 
 1. `GetModuleFileNameW` 返回 shim 路径和工具名称。代码将 `.exe` 扩展名替换为 `.shim`，以查找 sidecar。
 2. `CreateFileW` 和 `ReadFile` 读取 UTF-8 sidecar。`GetFullPathNameW` 将长路径转换为绝对路径。随后代码添加 `\\?\` 驱动器前缀或 `\\?\UNC\` 网络前缀。解析器要求存在版本化标头，并接受 `single-root` 和 `split` 布局。
@@ -159,26 +152,24 @@ crate 配置会将构建产物存储在仓库的 `target/` 目录中。它设置
 
 非 Windows 实现使用 `std::process::Command`。可移植测试使用相同的 sidecar 解析器。Unix shims 是符号链接，不使用此二进制文件。解析器会拒绝缺失、格式错误和未版本化的 sidecar。它不会根据目录路径推断布局。
 
-### 大小优化
+### Windows 发布版运行时
 
-| 技术                                                                    | 状态 |
-| ----------------------------------------------------------------------- | ---- |
-| 零外部依赖（原始 FFI，不使用 `windows` crate）                           | 完成 |
-| 不使用 `core::fmt`（通过 `WriteFile` + 手动十进制格式化器输出诊断信息） | 完成 |
-| 独立配置：`opt-level="z"`、`lto="fat"`、`codegen-units=1`、`strip`     | 完成 |
-| build-std：使用此配置重新编译 `std`（`-Zbuild-std`）                   | 完成 |
-| `panic = "immediate-abort"`（无 panic 格式化、展开和回溯）              | 完成 |
-| `#![no_main]` + `mainCRTStartup`（无 CRT 启动和 `std` 运行时初始化）    | 完成 |
-| 使用原始 `CreateProcessW`，而不是 `std::process::Command`                | 完成 |
+即使使用 `panic = "abort"`，Rust 的[默认 panic 钩子](https://doc.rust-lang.org/std/panic/fn.set_hook.html)也包含格式化和回溯支持。为了让每个 shim 都省去这部分代码，Windows MSVC 发布构建使用 `#![no_std]` 和 `#![no_main]`，搭配稳定版 Rust 预编译的 `core` 和 `alloc` crate。无需使用 nightly 特性或 `build-std`。
 
-**二进制大小**：在 x86_64-pc-windows-msvc 和 aarch64-pc-windows-msvc 上均为 14,336 B。此大小包含 sidecar 解析器和诊断信息。x86_64 上的 `std::process::Command` 实现大小为 221,696 B。所有测量结果请参阅“大小测量和构建限制”。该可执行文件只导入 KERNEL32。
+[`win/startup.rs`](../crates/vp_trampoline/src/win/startup.rs) 实现了 shim 所需的运行时功能。
+
+- **启动。** `mainCRTStartup` 在调用 `win::run` 前初始化 [MSVC 安全 Cookie](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/security-init-cookie)。shim 链接 `vcruntime` 和 `ucrt`，以支持编译器生成的 `memcpy`、`memcmp` 和 `wcslen` 等调用。
+- **分配。** `HeapAlloc` 和 `HeapFree` 让 shim 可以在 Windows 进程堆上扩展 `Vec<u8>` 和 `Vec<u16>` 缓冲区。
+- **panic 处理。** 发生 panic 或分配失败时，shim 会在不分配内存的情况下写入固定消息，并以状态码 1 退出。普通启动错误保留详细的诊断信息。
+
+此运行时要求使用 `panic = "abort"` 和动态 MSVC C 运行时（CRT）。测试、默认调试构建和静态 CRT 构建使用 `std`。
 
 ### 环境变量
 
 sidecar 控制由 `vp.exe` 继承的目录环境：
 
 | 变量                     | 适用情况               | 跳板操作                                         |
-| ------------------------ | ---------------------- | ------------------------------------------------ |
+| ------------------------ | ----------------------- | ------------------------------------------------------ |
 | `VP_HOME`                | 单根布局               | 从 sidecar 数据根目录设置所有 Vite+ 目录         |
 | `VP_HOME`                | 拆分布局               | 移除该值，使其无法覆盖单独的根目录               |
 | `VP_DATA_DIR`            | 拆分布局               | 设置负载和状态根目录                             |
@@ -257,28 +248,41 @@ trampoline 二进制文件（`vp-shim.exe`）与 `vp.exe` 一起分发：
 - `install.ps1` 会回退为创建 `.cmd` + shell 脚本包装器
 - 会移除较新安装中残留的 trampoline `.exe` shims（在 Windows PATH 上，`.exe` 优先于 `.cmd`）
 
-## 与 uv-trampoline 的比较
+## 与其他 Windows 启动器的比较
 
-| 方面               | uv-trampoline                            | vite-plus trampoline                 |
-| ------------------ | ---------------------------------------- | ------------------------------------ |
-| **用途**           | 使用嵌入式脚本启动 Python                 | 转发到 `vp.exe`                      |
-| **复杂度**         | 高（PE 资源、zipimport）                 | 低（文件名 + spawn）                 |
-| **数据嵌入**       | PE 资源（类型、路径、脚本 ZIP）           | 相邻的目录布局 sidecar               |
-| **依赖**           | `windows` crate（不安全、无 CRT）         | 无（原始 FFI 声明）                  |
-| **工具链**         | Nightly Rust（`panic="immediate-abort"`） | Nightly Rust（相同技术）             |
-| **二进制大小**     | 39-47 KiB                                | 14 KiB                               |
-| **入口点**         | `#![no_main]` + `mainCRTStartup`         | `#![no_main]` + `mainCRTStartup`     |
-| **错误输出**       | `ufmt`（无 `core::fmt`）                 | `WriteFile` + Win32 错误代码         |
-| **Ctrl+C 处理**    | `SetConsoleCtrlHandler` → ignore         | `SetConsoleCtrlHandler` → ignore     |
-| **退出码**         | `GetExitCodeProcess` → `exit()`          | `GetExitCodeProcess` → `ExitProcess` |
+与 Posy 一样，Vite+ 使用 Windows 进程堆来存储可增长的缓冲区。与 Bun 一样，Vite+ 会在 CI 中检查可执行文件的大小。
 
-Vite+ trampoline 更小，因为它不嵌入 PE 资源。它只规范化较长的 sidecar 和负载路径。它不需要作业对象或 GUI 子系统支持。它会读取文件旁边的小型 sidecar，在记录的数据根目录下查找 `vp.exe` 并启动它。两个项目使用相同的构建方法和入口点结构。
+| 启动器 | 实现方式 | 对 Vite+ 的启示 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [Hermetic Launcher][hermetic] | 在[稳定版 Rust][hermetic-build] 上通过[固定大小的内存区][hermetic-allocator]使用 `no_std`、`no_main` 和 `alloc`。 | 进程堆允许缓冲区增长，不受固定内存区的大小限制。 |
+| [Posy][posy] | 使用 `no_std`、进程堆和自定义 panic 处理程序。其[构建说明][posy-build]使用 nightly。 | 相同的堆 API 可与稳定版 Rust 预编译的 `core` 和 `alloc` 配合使用。 |
+| [uv][uv] | 脚本启动器内嵌 Python 代码。uv 在 nightly 上启用[立即中止][uv-profile]并[重新构建 `std`][uv-build]。 | 两者都使用自定义入口点，将 Ctrl+C 留给子进程处理，并转发其退出码。Vite+ 提供自己的 panic 处理程序。 |
+| [Bun][bun] | 避免堆分配，并在 nightly 上重新构建 `core` 和编译器内置函数。[CI][bun-ci] 检查导入并强制执行 16 KiB 的大小上限。 | Vite+ 保留 `Vec`，用于处理变长路径、配套文件和 UTF-16 命令行。 |
+| [Scoop Shim][scoop] | 从相邻的 `.shim` 文件读取目标，并[针对体积优化 Rust 构建][scoop-profile]。 | Vite+ 在配套文件中记录目录布局，因此同一个模板可以在升级过程中跟随 `current`。 |
+| [pnpm][pnpm] | 在配套文件旁创建原生 CLI 的硬链接或副本。 | 硬链接可以节省同一卷上的磁盘空间。可执行文件大小保持不变，升级时需要刷新链接。 |
+
+[uv 控制台启动器](#size-measurements)[uv-binaries]在 x64 上为 43.5 KiB，在 ARM64 上为 44 KiB。[Bun 的 CI][bun-ci] 报告约为 8 KiB。[Scoop][scoop] 报告其 Rust 版在 x64 上为 138 KB，在 ARM64 上为 134 KB。这些启动器的功能和工具链各有不同。[Vite+ 的测量结果]单独考察了运行时和启动方式选择的影响。
+
+[hermetic]: https://github.com/hermeticbuild/hermetic-launcher/blob/binaries-20261215/runfiles-stub/src/main.rs
+[hermetic-build]: https://github.com/hermeticbuild/hermetic-launcher/blob/binaries-20261215/MODULE.bazel
+[hermetic-allocator]: https://github.com/hermeticbuild/hermetic-launcher/blob/binaries-20261215/runfiles-stub/src/allocator.rs
+[posy]: https://github.com/njsmith/posy/blob/dda22e6f90f5fefa339b869dd2bbe107f5b48448/src/trampolines/windows-trampolines/posy-trampoline/src/runtime.rs
+[posy-build]: https://github.com/njsmith/posy/blob/dda22e6f90f5fefa339b869dd2bbe107f5b48448/src/trampolines/windows-trampolines/posy-trampoline/README.md#L70-L95
+[uv]: https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-trampoline/README.md
+[uv-build]: https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-trampoline/.cargo/config.toml
+[uv-profile]: https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-trampoline/Cargo.toml
+[uv-binaries]: https://github.com/astral-sh/uv/tree/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-trampoline-builder/trampolines
+[bun]: https://github.com/oven-sh/bun/blob/c5362f7e84a001401b7ea9a993a094796add624b/scripts/build/rust.ts#L657-L744
+[bun-ci]: https://github.com/oven-sh/bun/blob/c5362f7e84a001401b7ea9a993a094796add624b/scripts/build/binary-expectations.ts#L418-L445
+[scoop]: https://github.com/ScoopInstaller/Shim/blob/eb3dbfa234af6d6771958327237a7405cc76883a/README.md
+[scoop-profile]: https://github.com/ScoopInstaller/Shim/blob/eb3dbfa234af6d6771958327237a7405cc76883a/rust/Cargo.toml
+[pnpm]: https://github.com/pnpm/pnpm/blob/2e89d8e18d36461a6f660321b2eabe14a56f8a46/pnpm/crates/cli/src/shim_dispatch/native_shim.rs#L1-L8
 
 ## 备选方案
 
 ### 1. NTFS 硬链接（已拒绝）
 
-硬链接解析到物理文件 inode，而不是通过目录联接。`vp` 升级后重新指向 `current` 时，`bin/` 中的硬链接仍然会引用旧二进制。
+当 `vp upgrade` 切换 `current` 后，指向特定版本 `vp.exe` 的硬链接仍指向旧文件。如果仅对跳板程序模板建立硬链接，`<BIN>` 和 `<DATA>` 位于不同卷时仍需要回退到复制文件。
 
 ### 2. Windows 符号链接（已拒绝）
 
@@ -290,52 +294,41 @@ Vite+ trampoline 更小，因为它不嵌入 PE 资源。它只规范化较长�
 
 ### 4. 将 `vp.exe` 复制为每个 shim（已拒绝）
 
-每个副本约 5-10MB。trampoline 只用 14 KiB 就能实现相同结果。
+每个副本需要数 MB。跳板程序每个副本只需 14 KiB。
 
 ### 5. 用 `windows` crate 做 FFI（已拒绝）
 
-仅为一次 `SetConsoleCtrlHandler` 调用就会让二进制增加约 100KB。原始 FFI 声明已经足够。
+shim 已声明所需的 Win32 函数，包括 `SetConsoleCtrlHandler`。保留这些声明可以避免新增 Cargo 依赖。
 
-## 大小测量和构建限制
+<a id="size-measurements"></a>
 
-我们使用 cargo-xwin 构建了以下每个变体。每个变体均在 x86_64-pc-windows-msvc 上测量。前两行使用支持 sidecar 的 `std` 实现。接下来的五行展示了早期的固定布局实验。最后一行展示当前支持 sidecar 的原始实现。
+## 大小测量
 
-| 变体                                                                      | 工具链  | 大小      |
-| ------------------------------------------------------------------------- | ------- | --------- |
-| 支持 Sidecar 的 `std::process::Command`，预编译 `std`                    | stable  | 221,696 B |
-| 相同源码 + build-std + `panic="immediate-abort"`                         | nightly | 82,432 B  |
-| 固定布局 `std` 源码 + `#![no_main]` + `mainCRTStartup` + `atexit` 存根   | nightly | 69,632 B  |
-| 原始 Win32 重写、普通 `main`、stable、不使用 build-std                   | stable  | 105,984 B |
-| 原始 Win32 重写、普通 `main` + build-std                                | nightly | 13,824 B  |
-| 原始 Win32 重写 + `#![no_main]`，无诊断信息                              | nightly | 6,656 B   |
-| 固定布局原始 Win32 + `#![no_main]` + 完整诊断信息                        | nightly | 8,192 B   |
-| 支持 Sidecar 的原始 Win32 + `#![no_main]` + 完整诊断信息（已发布）       | nightly | 14,336 B  |
+[#3896](https://github.com/voidzero-dev/vite-plus/pull/3896) 移除了单独重新编译标准库的 nightly 构建。我们比较了[调整后的 Win32 启动器](https://github.com/voidzero-dev/vite-plus/tree/078d574f88ad3b6e4cabeedbdc714979e30cfbba/crates/vp_trampoline)的五种构建，它们都使用相同的配套文件解析器和启动诊断。我们使用稳定版 Rust 1.100.1、LLD 和[工作区发布设置](../Cargo.toml)交叉编译到 Windows MSVC 目标。每个大小都是打包前单个未压缩 `vp-shim.exe` 的长度。
 
-作为比较，uv-trampoline x64 控制台二进制文件为 45,056 B。默认的 Scoop kiennq shim 为 136,192 B，并使用静态链接的 MSVC C。Scoop 还曾添加后又移除了一个 317,952 B 的 Rust shim。
+| Rust 运行时 | 启动方式和 C 运行时（CRT） | x64 | ARM64 |
+| ---------------------- | ------------------------------------------------ | -----------: | -----------: |
+| `std` | Rust `main`，动态 CRT（基线） | 112,640 B | 108,544 B |
+| `std` | 自定义入口点，动态 CRT | 101,376 B | 97,792 B |
+| `std` | Rust `main`，静态 CRT（`+crt-static`） | 207,872 B | 194,560 B |
+| `no_std` + `alloc` | Microsoft CRT 启动时调用 `extern "C" fn main` | 19,968 B | 19,456 B |
+| **`no_std` + `alloc`** | **自定义 `mainCRTStartup`，动态 CRT** | **14,336 B** | **14,336 B** |
 
-### 构建限制
+体积缩减主要来自移除 `std`。在 x64 上，仅更改入口点就能节省 11 KiB。改用 `no_std` 同时保留 Microsoft CRT 启动可节省 90.5 KiB。在此基础上，自定义入口点在 x64 上又节省了 5.5 KiB，在 ARM64 上又节省了 5 KiB。使用 Rust 1.92.0 时两个目标生成的文件也都是 14 KiB。
 
-1. **`atexit` 链接失败**：当前的 nightly 工具链通过 C `atexit` 注册 TLS 清理。使用 `#![no_main]` 时，该符号会链接 `msvcrt.lib(utility.obj)`。随后链接会因未定义的 `__vcrt_*` 和 `__acrt_*` CRT 初始化符号而失败。导出以下无操作函数：
+CI 会[检查 `vp-shim.exe` 的大小](../.github/scripts/check-trampoline-size.sh)，超过 **20 KiB（20,480 字节）**时失败。预留 6 KiB 的余量以应对编译器和链接器的差异。[原生 Windows x64 构建](https://github.com/voidzero-dev/vite-plus/actions/runs/49730636821/job/153195657957)生成的文件为 14,848 字节（14.5 KiB）。
 
-   ```rust
-   extern "C" fn atexit(...) -> i32 { 0 }
-   ```
+如果将来某个依赖需要[完整的 CRT 初始化](https://learn.microsoft.com/en-us/cpp/build/reference/entry-entry-point-symbol?view=msvc-170)，我们可以保留 `no_std` 并让 CRT 调用 `extern "C" fn main`。这样由 CRT 负责安全 Cookie 初始化，在 x64 上距离 20 KiB 上限只剩 512 字节的余量。
 
-   请参阅 `src/win.rs`。trampoline 不会在进程退出时运行 TLS 析构函数。文档中的 `rustc-link-lib=ucrt` 解决方法无法修复此链接问题。请参阅 rust-lang/rust#143172。uv 使用的较旧 nightly 工具链不会注册 `atexit`。
-
-2. **子系统**：`#![no_main]` 需要 `#![windows_subsystem = "console"]`。没有此属性时，lld 会报告未定义子系统。
-3. **静态 CRT**：不要使用 `+crt-static`。它会链接静态 CRT，并使二进制大小增加到约 115 KiB。
-4. **开发配置**：使用 `opt-level = 1` 和 LTO。在 `opt-level = 0` 下，编译器可能会引用 MSVC 辅助函数 `__CxxFrameHandler3`。即使使用 `panic = "immediate-abort"`，这也会导致链接失败。uv 使用相同的配置。
+较早的 x64 实现使用 `std::process::Command` 时为 221,696 字节，使用原始 Win32 调用和固定目录布局时为 105,984 字节。这些版本的启动行为有所不同。
 
 ### 剩余选项
 
-- 使用带有 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 的作业对象分配子进程。uv 使用此选项。它会使 Windows 在停止 shim 时停止子进程，但会使二进制大小增加几 KiB。
-- 提交可复现的 trampoline 二进制文件。uv 提交经过 `/Brepro` 规范化的可执行文件，并在 CI 中逐字节比较。此选项可以将 shim 与工具链变化隔离开来。
+- 尝试[像 uv 一样将子进程分配给作业对象](https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-trampoline/src/bounce.rs#L395-L445)。使用 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 时，当作业的最后一个句柄关闭，Windows 会停止子进程。
+- 提交可复现构建的跳板程序二进制文件。uv 使用 `/Brepro` 构建，并[在 CI 中逐字节比较二进制文件](https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/.github/workflows/test-windows-trampolines.yml#L55-L60)。这样在代码审查时就能看到随项目分发的二进制文件发生了哪些变化。
 
 ## 参考
 
 - [Issue #835](https://github.com/voidzero-dev/vite-plus/issues/835)：包含视频复现的原始功能请求
-- [uv-trampoline](https://github.com/astral-sh/uv/tree/main/crates/uv-trampoline)：由 astral-sh 提供的参考实现。它使用工作区排除、build-std、`panic="immediate-abort"`、cargo-xwin、`#![no_main]` 和原始 Win32。其 CI 会拒绝 `core::fmt` 和 `std::panicking` 符号。
-- [Scoop shims](https://github.com/ScoopInstaller/Scoop/tree/master/supporting/shims)：来自 kiennq/scoop-better-shimexe 的原生 C shim 和 C# .NET shim。C shim 为 136 KiB。C# shim 为 9.7 KiB。相邻的 `.shim` 文件指定启动目标。
 - [RFC：env-command](./env-command.md)：Shim 架构文档
 - [RFC：upgrade-command](./upgrade-command.md)：升级／回滚流程

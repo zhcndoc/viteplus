@@ -1,21 +1,22 @@
-# 迁移_eslint_js插件_保留
+# migration_eslint_jsplugins_preserve
 
 ## `vp migrate --no-interactive`
 
-通过 lint.jsPlugins 引用的插件必须在清理和清理规范化过程中保留
+plugin referenced via lint.jsPlugins must be preserved through cleanup AND sanitization
 
 ```
-VITE+ - 面向 Web 的统一工具链
+VITE+ - The Unified Toolchain for the Web
 
-◇ 已将 . 迁移至 Vite+ <version>
+◇ Migrated . to Vite+ <version>
 • Node <version>  pnpm <version>
-• 已应用 4 项配置更新
-• 已将 ESLint 规则迁移至 Oxlint
+• 4 config updates applied
+• ESLint rules migrated to Oxlint
+• Kept eslint as a peer dependency of Oxlint JS plugins: eslint-plugin-survives
 ```
 
 ## `vpt print-file package.json`
 
-eslint-plugin-survives 保留在 devDependencies 中（eslint 本身已移除）
+eslint-plugin-survives stays in devDependencies, and eslint stays as its peer because the plugin is not installed
 
 ```
 {
@@ -25,6 +26,7 @@ eslint-plugin-survives 保留在 devDependencies 中（eslint 本身已移除）
     "prepare": "vp config"
   },
   "devDependencies": {
+    "eslint": "^9.0.0",
     "eslint-plugin-survives": "^1.0.0",
     "vite": "catalog:",
     "vite-plus": "catalog:"
@@ -34,7 +36,7 @@ eslint-plugin-survives 保留在 devDependencies 中（eslint 本身已移除）
 
 ## `vpt print-file vite.config.ts`
 
-lint.jsPlugins 保留 `eslint-plugin-survives`；lint.rules 保留 `survives/no-fiction`
+lint.jsPlugins keeps `eslint-plugin-survives`; lint.rules keeps `survives/no-fiction`
 
 ```
 import { defineConfig } from 'vite-plus';
@@ -65,7 +67,8 @@ export default defineConfig({
     },
     "rules": {
       "survives/no-fiction": "warn",
-      "vite-plus/prefer-vite-plus-imports": "error"
+      "vite-plus/prefer-vite-plus-imports": "error",
+      "vite-plus/vitest-matcher-types": "error"
     },
     "options": {
       "typeAware": true,

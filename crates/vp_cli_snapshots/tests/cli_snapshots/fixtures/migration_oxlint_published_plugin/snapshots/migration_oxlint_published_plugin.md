@@ -42,7 +42,7 @@ export const noFoo = defineRule({
   "name": "oxlint-plugin-example",
   "version": "1.0.0",
   "scripts": {
-    "lint": "vp lint .",
+    "lint": "oxlint .",
     "prepare": "vp config"
   },
   "peerDependencies": {

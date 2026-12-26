@@ -13,11 +13,11 @@ use crate::{
 #[pm_args]
 #[derive(clap::Args, Clone, Debug, Default, PartialEq, Eq)]
 pub struct InstallArgs {
-    /// Do not install devDependencies
+    /// Skip devDependencies, or save new packages to dependencies
     #[arg(short = 'P', long, conflicts_with = "global")]
     pub(crate) prod: bool,
 
-    /// Install devDependencies (install) / Save to devDependencies (add)
+    /// Include devDependencies, or save new packages there
     #[arg(short = 'D', long, conflicts_with = "global", not_supported(yarn >= "2"))]
     pub(crate) dev: bool,
 
@@ -63,8 +63,8 @@ pub struct InstallArgs {
     #[arg(long, conflicts_with = "global", not_supported(npm, bun, yarn < "4"))]
     pub(crate) fix_lockfile: bool,
 
-    /// Create flat `node_modules` (pnpm only)
-    #[arg(long, conflicts_with = "global", not_supported(npm, bun, yarn))]
+    /// Hoist dependencies (pnpm, Bun 1.4.4+)
+    #[arg(long, conflicts_with = "global", not_supported(npm, bun < "1.4.4", yarn))]
     pub(crate) shamefully_hoist: bool,
 
     /// Re-run resolution for peer dependency analysis (pnpm only)
@@ -181,6 +181,14 @@ impl InstallArgs {
                 );
             }
         }
+        // `vp add` rejects these through a clap group; install flags can't use one because `--prod` and `--dev` are also install filters.
+        let save_targets = [self.prod, self.dev, self.save_peer, self.save_optional];
+        if adding_packages && save_targets.into_iter().filter(|&supplied| supplied).count() > 1 {
+            diagnostics.warn(
+                DiagnosticKind::UnsupportedOption,
+                "install with package names accepts only one of --prod, --dev, --save-peer, --save-optional.",
+            );
+        }
         if let Some(message) = diagnostics.unsupported_options_error() {
             return Ok(Resolution {
                 outcome: CommandResolution::InvalidArgument(message),
@@ -212,7 +220,7 @@ impl InstallArgs {
             save_exact: self.save_exact,
             save_catalog_name: None,
             save_catalog: self.save_catalog,
-            allow_build: None,
+            allow_build: Vec::new(),
             ignore_scripts: self.ignore_scripts,
             no_optional: self.no_optional,
             frozen_lockfile: self.frozen_lockfile,
@@ -239,6 +247,13 @@ impl InstallArgs {
 impl Resolve<InstallArgs> for Npm {
     fn resolve(&self, args: &InstallArgs, _diag: &mut Diagnostics) -> CommandResolution {
         let use_ci = args.frozen_lockfile && !args.no_frozen_lockfile;
+        // `npm ci --package-lock-only` still empties `node_modules`, so a lockfile check uses a script-free dry run.
+        let check_lockfile = use_ci && args.lockfile_only;
+        if check_lockfile && !self.supports_read_only_ci_dry_run() {
+            return CommandResolution::InvalidArgument(
+                "--frozen-lockfile with --lockfile-only requires npm 11.16.0 or later.".to_string(),
+            );
+        }
         let mut cmd = CommandBuilder::new("npm");
         cmd.arg(if use_ci { "ci" } else { "install" });
         if self.supports_v7_commands() {
@@ -251,10 +266,11 @@ impl Resolve<InstallArgs> for Npm {
                 .arg_if("--no-optional", args.no_optional);
         }
         cmd.arg_if("--package-lock-only", args.lockfile_only && !use_ci)
+            .arg_if("--dry-run", check_lockfile)
             .arg_if("--prefer-offline", args.prefer_offline)
             .arg_if("--offline", args.offline)
             .arg_if("--force", args.force && !use_ci)
-            .arg_if("--ignore-scripts", args.ignore_scripts)
+            .arg_if("--ignore-scripts", args.ignore_scripts || check_lockfile)
             .arg_if("--no-package-lock", args.no_lockfile && !use_ci);
         if args.silent {
             cmd.arg("--loglevel").arg("silent");
@@ -288,7 +304,7 @@ impl Yarn {
         } else {
             cmd.arg_if("--frozen-lockfile", args.frozen_lockfile);
         }
-        cmd.arg_if("--prefer-offline", args.prefer_offline)
+        cmd.arg_if("--prefer-offline", args.prefer_offline && !args.offline)
             .arg_if("--offline", args.offline)
             .arg_if("--force", args.force)
             .arg_if("--ignore-scripts", args.ignore_scripts)
@@ -359,7 +375,9 @@ impl Resolve<InstallArgs> for Bun {
         } else {
             cmd.arg_if("--frozen-lockfile", args.frozen_lockfile);
         }
-        cmd.arg_if("--force", args.force).arg_if("--silent", args.silent);
+        cmd.arg_if("--force", args.force)
+            .arg_if("--shamefully-hoist", args.shamefully_hoist)
+            .arg_if("--silent", args.silent);
         if args.no_optional {
             cmd.arg("--omit").arg("optional");
         }
@@ -403,6 +421,22 @@ mod tests {
             &[
                 "install with package names does not support --fix-lockfile.",
                 "install with package names does not support --resolution-only.",
+            ],
+        );
+    }
+
+    #[test]
+    fn install_with_packages_rejects_multiple_save_targets() {
+        let manager = crate::PackageManager::from_bin_prefix(
+            crate::PackageManagerType::Pnpm,
+            "11.24.0",
+            vt_path::current_dir().unwrap().join(".test-package-manager/bin"),
+        );
+        let args = parse_args::<InstallArgs>(["-O", "-D", "react"]).unwrap();
+        expect_unsupported(
+            args.resolve_for_manager(&manager).unwrap(),
+            &[
+                "install with package names accepts only one of --prod, --dev, --save-peer, --save-optional.",
             ],
         );
     }
@@ -578,6 +612,21 @@ mod tests {
         );
 
         assert_eq!(command.args, vec!["ci"]);
+    }
+
+    #[test]
+    fn npm_frozen_lockfile_only_requires_non_destructive_ci_dry_run() {
+        let args = InstallArgs { frozen_lockfile: true, lockfile_only: true, ..Default::default() };
+
+        let command = expect_run(resolve(&npm("11.16.0"), args.clone()).outcome);
+        assert_eq!(command.args, vec!["ci", "--dry-run", "--ignore-scripts"]);
+
+        for manager in [npm("11.15.0"), Npm::unknown_version()] {
+            expect_unsupported(
+                resolve(&manager, args.clone()),
+                &["--frozen-lockfile with --lockfile-only requires npm 11.16.0 or later."],
+            );
+        }
     }
 
     #[test]
@@ -1022,7 +1071,7 @@ mod tests {
                 .outcome,
         );
 
-        assert!(command.args.contains(&"--ignore-scripts".to_string()));
+        assert!(command.args.iter().any(|arg| arg == "--ignore-scripts"));
     }
 
     #[test]
@@ -1032,8 +1081,8 @@ mod tests {
                 .outcome,
         );
 
-        assert!(command.args.contains(&"--omit".to_string()));
-        assert!(command.args.contains(&"optional".to_string()));
+        assert!(command.args.iter().any(|arg| arg == "--omit"));
+        assert!(command.args.iter().any(|arg| arg == "optional"));
     }
 
     #[test]
@@ -1042,7 +1091,7 @@ mod tests {
             resolve(&bun("1.3.11"), InstallArgs { prod: true, ..Default::default() }).outcome,
         );
 
-        assert!(command.args.contains(&"--production".to_string()));
+        assert!(command.args.iter().any(|arg| arg == "--production"));
     }
 
     #[test]
@@ -1071,7 +1120,6 @@ mod tests {
                     frozen_lockfile: true,
                     dev: true,
                     force: true,
-                    lockfile_only: true,
                     no_lockfile: true,
                     ..Default::default()
                 },
@@ -1106,7 +1154,6 @@ mod tests {
     fn yarn_classic_keeps_supported_install_options() {
         let args = parse_args::<InstallArgs>([
             "--prefer-offline",
-            "--offline",
             "--no-lockfile",
             "--force",
             "--no-optional",
@@ -1116,14 +1163,7 @@ mod tests {
         assert!(resolution.diagnostics.is_empty());
         assert_eq!(
             expect_run(resolution.outcome).args,
-            vec![
-                "install",
-                "--ignore-optional",
-                "--prefer-offline",
-                "--offline",
-                "--force",
-                "--no-lockfile",
-            ],
+            vec!["install", "--ignore-optional", "--prefer-offline", "--force", "--no-lockfile"],
         );
     }
 
@@ -1204,6 +1244,31 @@ mod tests {
         let resolution = resolve(&bun("1.4.0"), options);
         assert!(resolution.diagnostics.is_empty());
         assert_eq!(expect_run(resolution.outcome).args, vec!["install", "--dev"]);
+    }
+
+    #[test]
+    fn bun_install_supports_shamefully_hoist_from_1_4_4() {
+        let args = parse_args::<InstallArgs>(["--shamefully-hoist"]).unwrap();
+        expect_unsupported(
+            resolve(&bun("1.4.3"), args.clone()),
+            &["bun < 1.4.4 does not support --shamefully-hoist."],
+        );
+        assert_eq!(
+            expect_run(resolve(&bun("1.4.4"), args).outcome).args,
+            ["install", "--shamefully-hoist"]
+        );
+    }
+
+    #[test]
+    fn bun_install_with_packages_forwards_save_prod_and_shamefully_hoist() {
+        let manager = crate::PackageManager::from_bin_prefix(
+            crate::PackageManagerType::Bun,
+            "1.5.0",
+            vt_path::current_dir().unwrap().join(".test-package-manager/bin"),
+        );
+        let args = parse_args::<InstallArgs>(["-P", "--shamefully-hoist", "react"]).unwrap();
+        let command = expect_run(args.resolve_for_manager(&manager).unwrap().outcome);
+        assert_eq!(command.args, ["add", "--save-prod", "--shamefully-hoist", "react"]);
     }
 
     #[test]

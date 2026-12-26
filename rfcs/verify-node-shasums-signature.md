@@ -45,7 +45,7 @@ let expected_hash = match &download_info.hash_verification {
 Node.js 发布者）。只有真实性才能防御被篡改的 SHASUMS；HTTPS 传输则是它们的基本配置。
 
 | 管理器              | SHA-256 |         PGP 签名          | 机制                                                   |
-| ------------------- | :-----: | :-----------------------: | ------------------------------------------------------ |
+| ------------------- | :-----: | :----------------------------: | ------------------------------------------------------- |
 | Vite+ (`vp`)        |   是    | 是（默认，官方来源）      | 内置，纯 Rust；捆绑密钥环；无需外部 `gpg`             |
 | [asdf-nodejs]       |   是    |     是（默认 `strict`）    | 外部 `gpg`；用户导入发布密钥环                         |
 | [mise]              |   是    |       是（可配置）        | 外部 `gpg`                                           |
@@ -130,20 +130,20 @@ Node 发布者当前使用主密钥签名；对子密钥路径的支持是为了
 ```rust
 pub enum HashVerification {
     ShasumsFile {
-        url: Str,                          // 明文 SHASUMS256.txt（回退）
+        url: Str,                          // plain SHASUMS256.txt (fallback)
         signature: Option<ShasumsSignature>,
     },
     None,
 }
 
 pub struct ShasumsSignature {
-    pub url: Str,       // SHASUMS256.txt.asc
-    pub required: bool, // 官方主机时为强制要求
+    pub url: Str,          // SHASUMS256.txt.asc
+    pub detached_url: Str, // SHASUMS256.txt.sig, over the plain SHASUMS256.txt
+    pub required: bool,    // hard-required for the official host
 }
 ```
 
-- **官方 `nodejs.org`**（默认，或 `VP_NODE_DIST_MIRROR` 指回 `nodejs.org`）：`required = true`。
-  缺失或无效签名都属于硬错误。`required` 由解析后的主机决定，而不仅仅取决于是否设置了 mirror 环境变量。
+- **官方 `nodejs.org`**（默认设置，或将 `VP_NODE_DIST_MIRROR` 重新指向 `nodejs.org`）：`required = true`。如果 `.asc` 下载失败，Vite+ 会尝试独立签名（见[回退到独立签名](#detached-signature-fallback)）。如果两种签名形式都无法下载，或者已下载的签名无效，安装就会失败。`required` 取决于解析出的主机，而非仅取决于是否设置了镜像环境变量。
 - **自定义镜像**（`VP_NODE_DIST_MIRROR`，例如只发布归档包和 `SHASUMS256.txt` 的内部 Artifactory）：
   `required = false`。如果 `.asc` 不可用，则回退到明文 `SHASUMS256.txt`，并给出警告。
   但已下载到的无效签名在任何地方都会失败。
@@ -152,6 +152,21 @@ pub struct ShasumsSignature {
 
 签名的获取/验证保持在内容完整性重试循环之外，就像现有的 SHASUMS 获取/解析一样：
 签名失败是永久性的，而 `download_text` 已经会重试网络层。
+
+<a id="detached-signature-fallback"></a>
+
+### 回退到独立签名
+
+某些企业代理会阻止访问 `SHASUMS256.txt.asc`，但允许访问发布目录中的其他内容（[#3702](https://github.com/voidzero-dev/vite-plus/issues/3702)）。Node.js 还发布了 `SHASUMS256.txt.sig`，它是由同一发布者密钥对 `SHASUMS256.txt` 的原始字节进行签名而得到的二进制独立签名。
+
+对于官方主机，Vite+ 会先下载 `.asc`。仅当下载失败时，才会以原始字节形式下载 `SHASUMS256.txt` 和 `SHASUMS256.txt.sig`，使用相同的密钥环和策略（吊销、子密钥绑定、仅允许二进制或文本签名类型）验证这些字节上的独立签名，并解析验证通过的字节。回退遵循以下规则：
+
+- 已下载的 `.asc` 验证失败时会直接报错。验证失败后 Vite+ 不会再尝试 `.sig`。
+- 已下载的 `.sig` 格式错误、无效或来自不受信任的密钥时，会直接报错。Vite+ 在此处绝不会回退到仅验证校验和。
+- 如果两种形式都下载失败，错误会指出 Node.js 版本，并逐一列出下载失败的文件及其 HTTP 状态或网络错误。错误信息会建议检查代理规则或使用可信的 `VP_NODE_DIST_MIRROR`，提供签名验证指南链接，并注明 `VP_NODE_SKIP_SIGNATURE_VERIFY` 会禁用真实性检查。错误中的下载 URL 会移除凭据。
+- 验证错误会以 `v<version>/<file>` 的形式指明签名，例如 `v22.13.1/SHASUMS256.txt.asc`，绝不会显示完整 URL。私有镜像的 URL 路径中可能带有访问令牌。
+
+自定义镜像继续采用上述尽力验证策略。它们不会尝试 `.sig`，因此缺少 `.asc` 的镜像仍会回退到纯文本 `SHASUMS256.txt`，无需额外请求。
 
 ### 逃生通道：跳过签名验证
 
@@ -217,8 +232,10 @@ Vite+ 只执行**公钥签名验证**，因此不适用。当前没有修复版 
 - `crates/vp_js_runtime/src/assets/node-release-keys.asc`（新增）：内置的发布密钥环。
 - `crates/vp_js_runtime/src/provider.rs`：`ShasumsSignature`，以及 `HashVerification::ShasumsFile` 上的 `signature` 字段。
 - `crates/vp_js_runtime/src/providers/node.rs`：构建 `.asc` URL，并根据解析出的主机设置 `required`。
-- `crates/vp_js_runtime/src/runtime.rs`：获取并验证 `.asc`，并为非官方镜像提供尽力而为的回退方案。
-- `crates/vp_js_runtime/src/error.rs`：`SignatureVerificationFailed`。
+- `crates/vp_js_runtime/src/runtime.rs`：获取并验证 `.asc`，对非官方镜像采用尽力验证的回退策略，对官方主机则回退到独立签名 `.sig`。
+- `crates/vp_js_runtime/src/pgp_verify.rs`：`verify_detached_shasums`，与 `verify_clearsigned` 共用信任策略。
+- `crates/vp_js_runtime/src/download.rs`：`download_bytes`，保留二进制 `.sig` 和已签名 `SHASUMS256.txt` 的原始字节。
+- `crates/vp_js_runtime/src/error.rs`：`SignatureVerificationFailed` 和 `SignedShasumsUnavailable`。
 
 ## 测试
 
@@ -232,6 +249,8 @@ Vite+ 只执行**公钥签名验证**，因此不适用。当前没有修复版 
 - 针对之前曾出问题的情况提供了回归测试夹具：来自
   现已过期密钥的发布（`v18.14.0`）、其密钥后来被重新认证的发布
   （`v20.18.0`）、以及在其密钥过期后不久签名的发布（`v16.20.0`）。
+- 独立签名：真实的 RSA（`v22.13.1`）和 EdDSA（`v24.22.3`）签名与文件组合能通过验证；篡改过的 `SHASUMS256.txt`、其他发行版的签名、格式错误的 `.sig` 和不受信任的密钥均会被拒绝。
+- 回退流程（模拟服务器）：`.asc` 有效时不发起其他请求；`.asc` 被阻止时使用 `.sig`，并依据验证通过的校验和检查归档文件；`.asc` 无效时绝不触发回退；两次下载均失败时，错误中保留各自的原因且不含凭据。
 
 我们还交叉核对了一系列真实发布版本（Node 16.x 到 24.x），以通过这段代码验证 `gpgv` 具体会在何时接受它们，并且在全新安装环境下对端到端的
 `vp env exec` 下载路径进行了测试。

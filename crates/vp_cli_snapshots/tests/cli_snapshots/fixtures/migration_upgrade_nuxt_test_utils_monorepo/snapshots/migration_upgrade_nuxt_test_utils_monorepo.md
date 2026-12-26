@@ -27,6 +27,7 @@ VITE+ - Web 的统一工具链
   "private": true,
   "devDependencies": {
     "@nuxt/test-utils": "file:../../.fixture/nuxt-test-utils",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }
@@ -60,11 +61,6 @@ catalog:
 overrides:
   vite@*: 'catalog:'
   vitest@*: 'catalog:'
-peerDependencyRules:
-  allowAny:
-    - vitest
-  allowedVersions:
-    vitest: '*'
 ```
 
 ## `vpt print-file packages/nuxt/nuxt.spec.ts`

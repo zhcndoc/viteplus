@@ -74,6 +74,12 @@ impl Npm {
         self.version.as_ref().is_none_or(|version| version >= &Version::new(9, 8, 0))
     }
 
+    /// Earlier versions of `npm ci --dry-run` can rewrite `node_modules/.package-lock.json`.
+    // https://github.com/npm/cli/pull/9417
+    pub(crate) fn supports_read_only_ci_dry_run(&self) -> bool {
+        self.version.as_ref().is_some_and(|version| version >= &Version::new(11, 16, 0))
+    }
+
     /// `stage` landed in npm 11.15.0. Unknown versions are treated as current.
     pub(crate) fn supports_v11_15_commands(&self) -> bool {
         self.version.as_ref().is_none_or(|version| version >= &Version::new(11, 15, 0))
@@ -153,7 +159,7 @@ impl Yarn {
         self.version >= Version::new(2, 4, 0)
     }
 
-    /// Berry `unlink` and `patch-commit --save` landed in Yarn 3.0.0.
+    /// Berry `unlink`, `patch-commit --save` and range-preserving `up --recursive` landed in Yarn 3.0.0.
     pub(crate) fn supports_v3_commands(&self) -> bool {
         self.version >= Version::new(3, 0, 0)
     }
@@ -178,5 +184,10 @@ impl Bun {
     /// `dedupe`, `prune`, `audit fix`, and `pm licenses` landed in bun 1.4.
     pub(crate) fn supports_v1_4_commands(&self) -> bool {
         self.version >= Version::new(1, 4, 0)
+    }
+
+    /// `bun add --save-prod` landed in Bun 1.4.4.
+    pub(crate) fn supports_v1_4_4_commands(&self) -> bool {
+        self.version >= Version::new(1, 4, 4)
     }
 }

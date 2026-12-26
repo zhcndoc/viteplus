@@ -55,6 +55,8 @@ Global CLI 是一个独立的 `vp` 二进制文件，用于机器级运行时和
 
 安装 Global CLI 并不要求你采用项目本地软件包。如果你只需要运行时管理、软件包管理和任务运行器，也可以仅将其用于这些功能。
 
+<a id="install"></a>
+
 ## 安装
 
 ::: code-group
@@ -73,7 +75,9 @@ irm https://vite.plus/ps1 | iex
 
 macOS 和 Linux 的安装说明请参见 [Homebrew tap 指南](/guide/homebrew)。
 
-安装器使用 Vite+ 仓库 [`.node-version`](https://github.com/voidzero-dev/vite-plus/blob/main/.node-version) 中固定的 Node.js 版本安装 JavaScript 依赖。每个 Vite+ 版本都会在构建时嵌入此版本。开发和 CI 也使用同一个文件，依赖升级工作流会持续更新它。CI 集成可以通过 [`VP_SETUP_NODE_VERSION`](#vp-setup-node-version) 选择其他兼容版本。
+如果防火墙限制出站连接，请参见[网络主机](#network-hosts)。
+
+默认情况下，安装器使用 Vite+ 仓库的 [`.node-version`](https://github.com/voidzero-dev/vite-plus/blob/main/.node-version) 中固定的 Node.js 版本来安装 JavaScript 依赖。每个 Vite+ 发行版都会在构建时内嵌该版本。开发环境和 CI 使用同一个文件，由依赖升级工作流保持更新。CI 集成可通过 [`VP_SETUP_NODE_VERSION`](#vp-setup-node-version) 选择其他兼容版本。
 
 安装后，打开一个新的 shell 并运行：
 
@@ -113,7 +117,7 @@ Vite+ 安装器（`vp-setup.exe`、`install.ps1` 和 `install.sh`）以及 CLI �
 
 - **用途**：选择用于安装全局 CLI JavaScript 依赖的 Node.js 版本。`setup-vp` 等 CI 集成会设置此变量，以复用项目运行时。
 - **值**：确切版本、版本范围或别名，例如 `22.23.1`、`22`、`^22.18.0`、`lts` 或 `latest`。安装器会将其解析为一个确切版本。
-- **默认值**：未设置或为空（使用嵌入的 Node.js 默认版本）。项目文件、`VP_NODE_VERSION`、会话覆盖和用户级默认值不会改变此默认行为。
+- **默认值**：未设置或为空。在系统优先模式下，[Homebrew 设置流程](/guide/homebrew#first-use)优先使用兼容的系统 Node.js。其他情况下，安装器使用内嵌版本。项目文件、`VP_NODE_VERSION`、会话覆盖设置和用户级默认值都不会影响此选择。
 - **兼容性**：解析后的版本必须同时满足全局 CLI 和固定版本 `pnpm` 的 Node.js 要求。否则安装器会使用嵌入的默认版本。值无效或无法解析时会报错。
 - **作用范围**：仅用于初次安装依赖。此变量不会设置项目固定版本、会话覆盖或全局默认值。[`vp upgrade`](/guide/upgrade#global-vp) 不使用此变量。
 
@@ -194,21 +198,46 @@ try {
   curl -fsSL https://vite.plus | bash
   ```
 
+#### `VP_PM_REGISTRY`
+
+设置 `VP_PM_REGISTRY` 可选择 Vite+ 解析和下载 npm、pnpm、Yarn 和 Bun 时使用的默认注册表。项目依赖仍沿用原有的注册表设置。
+
+```bash
+VP_PM_REGISTRY=https://npm.corp.example/ vp env install pnpm@10.0.0
+```
+
+Vite+ 会依次检查 `VP_PM_REGISTRY`、用户级 `.npmrc` 和选定的全局 npm 配置。默认值为 `https://registry.npmjs.org`。可信文件中为特定作用域指定的注册表在该作用域内优先。
+
+npm 可以将项目注册表传给子进程。对于受管理的下载，Vite+ 会忽略项目及工作区的 `.npmrc` 文件和所有大小写形式的 `NPM_CONFIG_REGISTRY`，即使由你自行设置也一样。
+
+设置 `NPM_CONFIG_USERCONFIG` 可选择 `~/.npmrc` 之外的用户配置文件。Vite+ 也会读取通过 `NPM_CONFIG_GLOBALCONFIG` 或用户配置文件中的 `globalconfig` 指定的全局文件。请严格使用大写变量名。相对路径从启动 Vite+ 的目录解析。在 CI 中，请使用指向检出目录之外的可信文件的绝对路径。
+
+Vite+ 支持按注册表设置的 `_authToken`、`_auth` 或 `username`/`_password` 凭据。请将密钥保存在 `NPM_TOKEN` 等环境变量中，并从用户级 `.npmrc` 中引用。对于受管理的下载，Vite+ 会跳过所有大小写形式的 `npm_config_*` 变量展开。
+
+```ini
+registry=https://npm.corp.example/repository/npm/
+//npm.corp.example/repository/npm/:_authToken=${NPM_TOKEN}
+```
+
 #### `NPM_CONFIG_REGISTRY`
 
-- **用途**：自定义 npm registry URL
+- **用途**：Vite+ 安装器和 npm 依赖所用的自定义 npm 注册表 URL
 - **默认值**：`https://registry.npmjs.org`
 - **CLI 等效选项**：`--registry`
-- **托管的软件包管理器**：当 Vite+ 下载固定版本的 npm、pnpm、Yarn 或 Bun 时，也会读取工作区根目录和用户的 `.npmrc`。软件包作用域 registry，以及 registry 作用域的 `_authToken`、`_auth` 或 `username`/`_password` 凭据都会生效。请将密钥保存在环境变量中，并在 `.npmrc` 中引用它们，例如：
-
-  ```ini
-  registry=https://npm.corp.example/repository/npm/
-  //npm.corp.example/repository/npm/:_authToken=${NPM_TOKEN}
-  ```
-
+- **升级**：`vp upgrade` 使用此注册表获取 CLI 和安装器固定的 pnpm。显式传入的 `--registry` 优先。
+- **受管理的包管理器**：这些下载使用 [`VP_PM_REGISTRY`](#vp-pm-registry) 或用户级 `.npmrc`。
 - **示例**：
   ```bash
   curl -fsSL https://vite.plus | NPM_CONFIG_REGISTRY=https://registry.npmmirror.com bash
+  ```
+
+#### `VP_LEGACY_INSTALLER_URL`
+
+- **用途**：供无法自行完成设置的旧版二进制文件使用的回退脚本 URL。仅当安装器目录中缺少对应的旧版脚本时，安装器才会使用该 URL。
+- **默认值**：macOS 和 Linux 上为 `https://viteplus.dev/install-legacy.sh`，Windows 上为 `https://viteplus.dev/install-legacy.ps1`。
+- **示例**：
+  ```bash
+  VP_LEGACY_INSTALLER_URL=file:///opt/vite-plus/install-legacy.sh bash ./install.sh
   ```
 
 #### `VP_NODE_MANAGER`
@@ -252,7 +281,7 @@ try {
 
 #### 开发变量
 
-开发 Vite+ 本身时使用 `VP_LOCAL_TGZ` 和 `VP_LOCAL_BINARY`。`VP_LOCAL_TGZ` 指定本地 `vite-plus.tgz` 文件。`VP_LOCAL_BINARY` 指定本地 `vp` 二进制文件。安装器会使用这些文件进行本地构建。
+开发 Vite+ 本身时，使用 `VP_LOCAL_TGZ` 和 `VP_LOCAL_BINARY` 提供本地的 `vite-plus.tgz` 及 `vp` 二进制文件。在不能访问公共互联网的生产环境中安装时，请[使用私有镜像](#install-from-private-mirrors)。
 
 ### 运行时变量
 
@@ -261,7 +290,7 @@ try {
 #### `VP_NODE_DIST_MIRROR`
 
 - **用途**：Node.js 分发镜像 URL
-- **默认值**：`https://nodejs.org/dist`
+- **默认值**：macOS、Windows 和基于 glibc 的 Linux 上为 `https://nodejs.org/dist`，基于 musl 的 Linux 上为 `https://unofficial-builds.nodejs.org/download/release`。
 - **详情**：[自定义 Node.js 镜像](/guide/env#custom-node-js-mirror)
 
 #### `VP_NODE_VERSION`
@@ -333,25 +362,36 @@ Vite+ 会为它启动的工具设置以下变量。
 
 #### `VP_USER_AGENT`
 
-`vp`、`vpr` 和 `vpx` 会为子进程设置 `VP_USER_AGENT=vp/<version>`。全局 CLI 和项目本地 `vite-plus` 软件包都适用。每次调用都会报告自己的版本；全局 CLI 委托给本地 CLI 时，由本地版本接管。
+`vp`、`vpr` 和 `vpx` 会为子进程将 `VP_USER_AGENT` 设为 `vp/<version>`。版本号来自实际运行命令的 CLI，即使全局 CLI 将命令委派给项目本地的 `vite-plus` 也一样。
 
-即使底层包管理器替换了 `npm_config_user_agent`，也可以用此变量识别 Vite+。请读取第一个以空格分隔的产品标记（`vp/<version>`），这样使用方可以兼容未来添加的字段。该值标识 CLI，不包含命令或参数。普通工具 shim（如 `node`、`npm` 和 `npx`）只会保留继承的值，不会自行创建此变量。
+只有 `vp create` 会为其模板和生成器追加 `command/create`。例如，`vp create vue` 会通过内部的 `dlx` 调用将 `vp/<version> command/create` 传给初始化程序。直接运行 `vp dlx create-vue` 则只传递 `vp/<version>`。
+
+按空格拆分该值。读取第一个字段获取 CLI 版本，将 `command/create` 作为完整字段匹配，并忽略未知字段。
+
+包管理器可以替换 `npm_config_user_agent` 而不影响 `VP_USER_AGENT`。`node`、`npm` 和 `npx` 等工具 shim 会保留继承的值，不会自行创建。
 
 ### TLS／CA 配置
 
-#### `SSL_CERT_FILE` / `NODE_EXTRA_CA_CERTS`
+关于 `vp` 在各平台使用的信任存储，参见 [TLS 和 CA 证书](/guide/tls)。
 
-- **用途**：额外 CA 证书 PEM 捆绑包的路径（`NODE_EXTRA_CA_CERTS` 是 Node.js 约定）
-- **默认值**：系统信任存储
+#### `NODE_EXTRA_CA_CERTS`
+
+- **用途**：附加 CA 证书的 PEM 证书包路径。在所有平台上，`vp` 都会同时信任这些证书和系统信任存储。Node.js 会将它们添加到自己的默认 CA 列表中。若要在 Node.js 自带的根证书之外同时信任系统 CA，请使用 `--use-system-ca` 或设置 `NODE_USE_SYSTEM_CA=1`
+- **默认值**：无
 - **示例**：
   ```bash
-  export SSL_CERT_FILE=/path/to/custom-ca.pem
+  export NODE_EXTRA_CA_CERTS=/path/to/custom-ca.pem
   ```
+
+#### `SSL_CERT_FILE` / `SSL_CERT_DIR`
+
+- **用途**：`SSL_CERT_FILE` 是 CA 证书的 PEM 证书包路径，`SSL_CERT_DIR` 是以 `:` 分隔的证书目录列表。在 Windows 和 macOS 上，`vp` 同时信任 `SSL_CERT_FILE` 中的证书和系统信任存储，并忽略 `SSL_CERT_DIR`。在 Linux 上，这两个变量会替换系统信任存储，与 OpenSSL 和 curl 一致
+- **默认值**：系统信任存储
 
 #### `VP_INSECURE_TLS`
 
 - **用途**：禁用 HTTPS 证书验证
-- **值**：任意非空值（`1`、`true`、`yes`）
+- **取值**：`1`、`true`、`yes` 或 `on`（不区分大小写）。其他值会保持验证开启
 - **默认值**：无（启用验证）
 - **警告**：仅用于诊断的应急选项；不要在生产环境中使用
 - **示例**：
@@ -432,9 +472,35 @@ For a custom `XDG_CONFIG_HOME`, use the absolute path to `<XDG_CONFIG_HOME>/vite
 
 :::
 
+### 从私有镜像安装 {#install-from-private-mirrors}
+
+在无法访问公共互联网的环境中安装全局 CLI，需要私有 npm 注册表和 Node.js 镜像的 URL。在 Windows 上使用 `install.ps1` 或 `vp-setup.exe` 的本地副本，在 macOS 和 Linux 上使用 `install.sh` 的本地副本。
+
+在 Windows 上，请将 `VP_VERSION` 设为注册表中确切的 Vite+ 版本，并将示例 URL 替换为你的镜像 URL。
+
+```powershell
+$env:VP_VERSION = "<vite-plus-version>"
+$env:NPM_CONFIG_REGISTRY = "https://npm.corp.example/"
+$env:VP_NODE_DIST_MIRROR = "https://artifacts.corp.example/nodejs/dist"
+.\install.ps1
+```
+
+::: details 镜像需要哪些文件？
+
+- **npm 注册表**（`NPM_CONFIG_REGISTRY`）。安装器会读取适用于当前平台的全局 CLI 包，例如 Windows x64 的 `@voidzero-dev/vite-plus-cli-win32-x64-msvc`。注册表必须保留已发布的 `dist.integrity` 和 `dist.attestations.provenance.predicateType` 字段，并通过本机可访问的 URL 提供 tar 包。引导脚本必须能在不使用 `.npmrc` 凭据的情况下读取此包。注册表还必须提供安装器固定的 pnpm，以及全局 CLI 包的 `vp-install-lock.yaml` 中适用于当前平台的依赖。
+- **Node.js 镜像**（`VP_NODE_DIST_MIRROR`）。安装器要求沿用 Node.js 的发行目录布局，包括 `index.json`、适用于当前平台的归档文件以及校验和文件。全局 CLI 包中的 `vpNodeVersion` 字段指定默认 Node.js 版本。参见[自定义 Node.js 镜像](/guide/env#custom-node-js-mirror)。
+
+也可以在计划安装版本的[发行版归档](https://github.com/voidzero-dev/vite-plus/releases)中，在 `vp` 二进制文件旁找到 `vp-install-lock.yaml`。请在同一发行标签下查看 `crates/vp_pm_cli/src/package_manager/bootstrap.rs` 中的 `PINNED_PNPM_VERSION`，确定镜像必须提供的 pnpm 版本。
+
+:::
+
+开发用变量 `VP_LOCAL_TGZ` 和 `VP_LOCAL_BINARY` 只提供本地构建。设置过程仍需要 Node.js、pnpm 及 CLI 的依赖。
+
+如果只在项目中需要 CLI，可以[从私有注册表安装 `vite-plus`](/guide/ci#offline-ci-with-a-private-registry)。
+
 ### Homebrew
 
-官方 [Homebrew tap](/guide/homebrew) 安装原生 CLI。首次运行 `vp` 命令时，会在用户数据目录安装匹配的 JavaScript 依赖，并设置 shell、shim 和环境管理偏好。设置状态保存在用户目录中，不会写入 Homebrew 前缀。
+[官方 Homebrew tap](/guide/homebrew) 安装的是原生 CLI。首次运行时，设置流程会在数据目录中安装匹配的 JavaScript 依赖，并配置 Shell、shim 和环境管理偏好。设置状态保存在你的目录中，不会写入 Homebrew 前缀目录。
 
 只要已安装的二进制文件没有变化，后续命令就会复用该设置。当 Homebrew 替换版本时，生成的 shim 会跟随 Homebrew 对外提供的 `vp` 入口。替换期间，设置会保留已保存的管理偏好。
 
@@ -444,13 +510,47 @@ For a custom `XDG_CONFIG_HOME`, use the absolute path to `<XDG_CONFIG_HOME>/vite
 VP_NODE_MANAGER=no VP_PM_MANAGER=no vp help
 ```
 
-设置完成后，使用 `vp env off` 更改此偏好。tap 仍会准备其固定的 Node.js 和 pnpm 来安装 CLI 依赖。缺少其他运行时或项目依赖时，相关命令也可以下载它们。
+也可以在安装 CLI 依赖前运行 `vp env off` 或 `vp env on`。当 Node.js 处于系统优先模式时，`vp --version` 和 `vp -V` 会跳过设置。
+
+该模式下，[Homebrew 设置流程](/guide/homebrew#first-use)使用兼容的系统 Node.js 运行固定的 pnpm。如果不可用，则使用发行版固定的 Node.js。其他命令仍可下载缺失的运行时或项目依赖。
 
 使用 Homebrew [升级](/guide/upgrade#homebrew)或[移除](/guide/implode#homebrew)其管理的软件包。
 
 `vp env doctor` 会识别 Homebrew 来源、formula 名称和二进制文件路径，并分别检查 `vp` 命令和 `PATH` 中的用户 shim 目录。如果只有 shim 目录缺失，请按照其 shell 设置说明启用 shim。
 
 registry 配置和迁移说明请参见[官方 tap 指南](/guide/homebrew)。
+
+## 网络主机 {#network-hosts}
+
+在 Linux 上，可以从联网的机器复制 `install.sh`，然后运行 `bash ./install.sh`。使用 npm 或 pnpm 和公共注册表软件包安装稳定版时，请允许到 npm 注册表及当前平台 Node.js 主机的出站 HTTPS 连接。
+
+### 设置和日常使用 {#setup-and-everyday-use}
+
+| 默认主机 | 使用场景 | 覆盖方式 |
+| --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `registry.npmjs.org` | 设置过程和 `vp upgrade` 会获取 CLI、pnpm 及依赖。`vp install`、`vp dlx` 和 `vp create` 可以获取 npm 包。 | [`NPM_CONFIG_REGISTRY`](#npm-config-registry) |
+| `registry.npmjs.org` | Vite+ 解析和下载受管理的包管理器。 | [`VP_PM_REGISTRY`](#vp-pm-registry) 或用户级 `.npmrc` |
+| macOS、Windows 和基于 glibc 的 Linux 使用 `nodejs.org`。基于 musl 的 Linux（例如 Alpine）使用 `unofficial-builds.nodejs.org`。 | 设置过程和 `vp env` 会解析 `lts` 等版本并下载 Node.js。 | [`VP_NODE_DIST_MIRROR`](#vp-node-dist-mirror) |
+
+`vp env list-remote` 列出 Node.js 和包管理器的版本。使用 `vp env list-remote node` 可只查询 Node.js 索引。[Node.js 签名验证](/guide/env#node-js-signature-verification)使用内置密钥，无须访问密钥服务器。
+
+即使所有工具都已安装，交互式 `vp` 命令仍可能向 npm 检查更新。Vite+ 会将结果缓存 24 小时。设置 `VP_NO_UPDATE_CHECK=1` 可关闭[自动更新检查](/guide/upgrade#automatic-update-checks)。
+
+### 特定功能所需的主机 {#hosts-for-specific-features}
+
+| 功能 | 额外主机 | 使用场景 |
+| -------------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 单行安装命令 | `vite.plus`、`viteplus.dev` | `vite.plus` 重定向至 `viteplus.dev` 上的 `install.sh` 或 `install.ps1`。使用本地副本可以跳过此次下载。旧版二进制文件还可能需要[旧版安装器](#vp-legacy-installer-url)。 |
+| Windows 独立安装器 | `setup.viteplus.dev`、`github.com`、`release-assets.githubusercontent.com` | 设置页面链接到 GitHub Releases，后者会重定向到资源主机。也可以从联网的机器复制可执行文件。 |
+| 稳定版 [Homebrew tap](/guide/homebrew) | `github.com`、`release-assets.githubusercontent.com` | Homebrew 在安装或升级时获取 tap 和发行版归档。设置 CLI 需要 npm 注册表，可能还需要 Node.js 主机。 |
+| [预览构建](#vp-pr-version) | `registry-bridge.viteplus.dev` | 该桥接服务提供预览包。其他依赖仍可来自 `registry.npmjs.org`。 |
+| `vp create` 使用的 GitHub 模板 | `github.com`、`codeload.github.com` | 对于 `vite:library` 等模板，`degit` 会在 GitHub 上解析修订版，从 codeload 下载归档文件。 |
+| `vp create` 使用的 GitLab 模板 | `gitlab.com` | `degit` 解析修订版并下载模板。 |
+| Yarn 项目 | `registry.yarnpkg.com` | Yarn 默认从这里获取项目依赖。在现代版 Yarn 中，可在 `.yarnrc.yml` 中设置 [`npmRegistryServer`](https://yarnpkg.com/configuration/yarnrc#npmRegistryServer) 来更改。 |
+
+项目依赖、生成器和任务可以访问其他主机。生成器可以调用 `api.github.com`。Vite+ 通过 `--skip-requests` 为[工作区 Bingo 生成器](/guide/create#run-a-generator)禁用这些查询。参见[哪些命令可能访问网络](/guide/ci#which-commands-can-use-the-network)。
+
+对于无法访问公共互联网的机器，请参见[从私有镜像安装](#install-from-private-mirrors)。
 
 ## 不使用本地软件包
 
@@ -476,7 +576,7 @@ Global CLI 和项目本地的 `vite-plus` 软件包可以协同工作。你继�
 对于 `vp dev`、`vp build`、`vp test` 和 `vp run` 等开发命令，Global CLI 会在项目已安装相应版本时委托给项目版本：
 
 | 当前项目                         | `vp` 使用的工具链                 |
-| -------------------------------- | --------------------------------- |
+| ----------------------------------- | --------------------------------- |
 | 本地已安装 `vite-plus`           | 项目已安装的工具链                |
 | 未安装 `vite-plus`               | 全局安装的工具链                  |
 

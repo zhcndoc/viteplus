@@ -41,6 +41,8 @@ vp upgrade <version>              # 安装特定版本
 vp upgrade --registry <registry>  # 使用自定义 npm registry
 ```
 
+<a id="automatic-update-checks"></a>
+
 ### 自动检查更新
 
 全局 CLI 会在正常使用终端时于后台检查更新，并将结果缓存 24 小时。发现有更新版本时，它会向 stderr 打印通知，但不会安装该版本。

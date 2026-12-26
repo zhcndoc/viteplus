@@ -4,8 +4,9 @@ export * from 'vite/pack';
 
 export interface PackUserConfig extends TsdownUserConfig {
   /**
-   * When loading env variables from `envFile`, only include variables with these prefixes.
+   * Embed the variables with these prefixes in the bundle. The prefixes select
+   * variables from `process.env` and from the files in `envFile`.
    * @default ['VITE_PACK_', 'TSDOWN_']
    */
-  envPrefix?: string | string[];
+  envPrefix?: string | Array<string>;
 }

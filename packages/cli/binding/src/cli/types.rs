@@ -1,11 +1,11 @@
-use std::{ffi::OsStr, future::Future, pin::Pin, sync::Arc};
+use std::{ffi::OsStr, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 
 use clap::{Parser, Subcommand};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use vt::{Command, ExitStatus, config::user::UserCacheConfig, plan_request::SyntheticPlanRequest};
 use vt_casefold::EnvName;
-use vt_path::AbsolutePath;
+use vt_path::{AbsolutePath, AbsolutePathBuf};
 use vt_str::Str;
 
 /// Environment variables for a spawned command. Names compare by the platform's
@@ -28,6 +28,7 @@ pub(crate) struct ResolvedUniversalViteConfig {
 pub struct ResolveCommandResult {
     pub bin_path: Arc<OsStr>,
     pub envs: Vec<(String, String)>,
+    pub skip_vitest_run_prefix: bool,
 }
 
 /// Built-in subcommands that resolve to a concrete tool (oxlint, vitest, vite, etc.)
@@ -113,6 +114,21 @@ pub enum SynthesizableSubcommand {
     },
 }
 
+impl SynthesizableSubcommand {
+    /// The app command that may select a target directory, when its arguments
+    /// leave the selection to the CLI.
+    pub(super) fn bare_app_command(&self) -> Option<&'static str> {
+        let (command, args) = match self {
+            Self::Dev { args } => ("dev", args),
+            Self::Build { args } => ("build", args),
+            Self::Preview { args } => ("preview", args),
+            Self::Pack { args } => ("pack", args),
+            _ => return None,
+        };
+        vp_app_target::is_bare_app_command(args).then_some(command)
+    }
+}
+
 #[derive(Debug, clap::Args)]
 pub struct ToolchainArgs {
     /// Tool or package names to show
@@ -160,10 +176,10 @@ pub type BoxedResolverFn = Box<
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<ResolveCommandResult>> + 'static>>,
 >;
 
-/// Type alias for vite config resolver function (takes package path, returns JSON string)
+/// Vite config resolver returning a JSON string for the requested context.
 /// Uses Arc for cloning and Send + Sync for use in UserConfigLoader
-pub type ViteConfigResolverFn = Arc<
-    dyn Fn(String) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'static>>
+pub type ViteConfigResolverFn<T = String> = Arc<
+    dyn Fn(T) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send + 'static>>
         + Send
         + Sync,
 >;
@@ -171,6 +187,11 @@ pub type ViteConfigResolverFn = Arc<
 /// CLI options containing JavaScript resolver functions (using boxed futures for simplicity)
 pub struct CliOptions {
     pub node_exec_path: Arc<OsStr>,
+    /// When set, `vp dev` returns [`Outcome::InProcess`] and starts no
+    /// process, so the launcher can run Vite in its own process.
+    pub in_process_dev: bool,
+    /// The shell directory used to make dev suggestions copyable.
+    pub invocation_dir: Option<PathBuf>,
     pub lint: BoxedResolverFn,
     pub fmt: BoxedResolverFn,
     pub vite: BoxedResolverFn,
@@ -179,10 +200,31 @@ pub struct CliOptions {
     pub doc: BoxedResolverFn,
     pub toolchain_manifest_path: String,
     pub vite_plus_package_path: String,
+    pub resolve_check_config: ViteConfigResolverFn<crate::JsCheckConfigContext>,
     pub resolve_universal_vite_config: ViteConfigResolverFn,
     /// Host Node.js version (`process.version`), used for the package-manager
     /// lifecycle env user agent.
     pub node_version: Option<String>,
+}
+
+/// A command that the launcher runs in its own process. The entry point is a
+/// JavaScript file for the launcher's Node.js.
+#[derive(Debug)]
+pub struct InProcessCommand {
+    pub entry: Str,
+    /// The arguments after the entry point.
+    pub args: Vec<Str>,
+    pub cwd: AbsolutePathBuf,
+    /// Environment variables that differ from the launcher's environment.
+    pub env: Vec<(Str, Str)>,
+    pub note: Option<Str>,
+}
+
+/// What a command did: it ran and exited, or it is for the launcher to run.
+#[derive(Debug)]
+pub enum Outcome {
+    Exit(ExitStatus),
+    InProcess(InProcessCommand),
 }
 
 /// A resolved subcommand ready for execution.
@@ -215,4 +257,31 @@ pub(crate) struct CapturedCommandOutput {
 /// both types are foreign here.
 pub(crate) fn exit_status_from(status: std::process::ExitStatus) -> ExitStatus {
     ExitStatus(vp_shared::exit_code_from_status(status) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SynthesizableSubcommand as Subcommand;
+
+    #[test]
+    fn only_app_commands_select_a_target() {
+        for (subcommand, expected) in [
+            (Subcommand::Dev { args: vec![] }, Some("dev")),
+            (Subcommand::Build { args: vec!["--".into()] }, Some("build")),
+            (Subcommand::Preview { args: vec![] }, Some("preview")),
+            (Subcommand::Pack { args: vec![] }, Some("pack")),
+            (Subcommand::Build { args: vec!["--watch".into()] }, None),
+            (Subcommand::Lint { args: vec![] }, None),
+            (Subcommand::Test { args: vec![] }, None),
+        ] {
+            assert_eq!(subcommand.bare_app_command(), expected);
+        }
+    }
+
+    /// The script note in `vp_cli_help` cannot depend on Vite Task, so it
+    /// keeps its own copy of the task marker name.
+    #[test]
+    fn script_note_uses_the_vite_task_marker() {
+        assert_eq!(vp_shared::env_vars::VP_RUN, vt::MARKER_ENV_NAME);
+    }
 }

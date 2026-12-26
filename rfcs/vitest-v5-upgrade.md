@@ -165,6 +165,8 @@ Add a versioned Vitest v5 migration pass. Run its preflight before package chang
 
 Determine the source runner version before updating dependencies, including catalog and installed Vite+ dependencies. Keep that version in memory through the current invocation. Do not read or write a migration state file. On later runs, resolve the runner version again and retain v5 choices without applying v4 defaults, including in configless projects.
 
+对于 Yarn 工作区，检查直接的 `vitest` 依赖，或在原始 `yarn.lock` 中沿着 `vite-plus` 查找其内置的 `vitest`。先根据工作区声明匹配 `catalog:` 和 `catalog:tools` 等具名引用，再用 `.yarnrc.yml` 中的范围查找 npm 条目。两个步骤都接受带或不带 Yarn 的 `npm:` 前缀的依赖范围。忽略过期或冲突的条目。
+
 Require installed or lockfile evidence when a dependency range spans both v4 and v5. Accept manifest ranges that identify one supported source major without requiring an installed runner. Retain deferred source-review findings through the current run's final report without reapplying its v4 edits. Later runs report issues detectable from current files; users must resolve or save v4-specific reviews before discarding the original dependency evidence. Ignore state files from earlier previews and leave their removal to the user.
 
 Apply the Node policy above before installers run. Restrict migration edits and diagnostics to execution compatibility. Leave title formatting, regular reporter options, generated output paths, and dependency deprecation unchanged and unreported. Removed benchmark APIs and flags still need migration so commands can run.
@@ -446,7 +448,7 @@ The `test_v5_preview` fixture records the known failure separately from the pass
 1. Verify the direct community import from `@vitest/browser-webdriverio@5.0.0` against Vitest `5.0.1`. Retain upstream optional peer metadata without Vite+ provider shims. Test migrations from Vite+ 0.x and Vitest 4 that ensure `>=5.0.0`, preserve newer declarations, and make no further changes on a second run.
 2. Verify a clean `--frozen-lockfile` install after the shared helper aligns Vite's dependencies with the root Vitest pin. Keep this installation check without requiring upstream Vite or Rolldown test-suite migrations.
 3. Verify the upstream browser `define` fix in `5.0.1`, with no Vite+ backport. Keep `test_v5_preview` and `test_v5_browser_defines` to check strings and booleans in raw configs, inherited projects, programmatic APIs, and packed installations. Rerun affected ecosystem projects with the upstream release.
-4. Check Node jest-dom and browser matcher declarations together. The recorded `5.0.1` probe rejected Node regex text assertions and CSS custom-property assertions when `vitest/browser` loaded before the jest-dom augmentation; reversing the imports passed. The `test_v5_upstream_types` fixture covers both orders with `@testing-library/jest-dom` versions `6.9.1` and `7.0.1`, without Vite+ installed. Resolve the declaration conflict before enabling the upgrade for affected projects; an explicit jest-dom type entry alone did not fix the recorded `dify` failure.
+4. 同时检查 Node jest-dom 和浏览器匹配器声明。记录的 `5.0.1` 验证结果显示，当 `vitest/browser` 先于 jest-dom 类型扩充加载时，Node 正则表达式文本断言和 CSS 自定义属性断言均被拒绝；交换导入顺序后通过。`test_v5_upstream_types` 测试夹具在未安装 Vite+ 的情况下，覆盖了 `@testing-library/jest-dom` 的 `6.9.1`、`7.0.1` 和 `8.0.0` 版本的两种导入顺序。为受影响的项目启用升级前，需要先解决声明冲突；仅显式添加 jest-dom 类型条目未能解决记录中的 `dify` 失败问题。
 
 ## Appendix: Historical validation
 

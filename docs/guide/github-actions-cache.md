@@ -4,6 +4,10 @@
 在 GitHub Actions 的多次运行之间复用 Vite Task 的缓存属于实验性功能。请先在你的项目中测试并衡量其效果，再决定是否在 CI 中依赖它。
 :::
 
+::: tip 远程缓存与 GitHub Actions 缓存
+本指南使用 `actions/cache` 为每个作业对整个 `node_modules/.vite/task-cache` 目录创建一次快照，无须外部服务器。如果归档过大、作业只需要部分缓存任务，或在 GitHub Actions 之外运行，请参见[远程缓存](/guide/remote-caching)。它通过 HTTP 获取和上传单个任务条目。
+:::
+
 Vite Task 会将任务结果存储在工作区根目录下的 `node_modules/.vite/task-cache` 中。请在后续的 GitHub Actions 运行中恢复该目录，这样 Vite Task 就可以复用之前的任务结果。
 
 GitHub Actions 缓存和 Vite Task 会分别做出决定：

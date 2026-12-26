@@ -2,22 +2,20 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import type { Program } from '@oxc-project/types';
-import { parse as parseJsonc, type ParseError } from 'jsonc-parser';
+import type { ParseError } from 'jsonc-parser';
+import { parse as parseJsonc } from 'jsonc-parser';
 import type { OxlintConfig } from 'oxlint';
 
 import { analyzeMigrationSource, ResolverFactory } from '../../../binding/index.js';
-import { detectConfigs } from '../detector.ts';
+import { isJsonObject, isObjectValue } from '../../utils/json-value.ts';
+import type { JsonValue, JsonObject } from '../../utils/json.ts';
+import { detectOxlintConfig } from '../detector.ts';
 import { ensureSvelteRuneGlobals } from '../migrator.ts';
-import {
-  OXLINT_OWNER_CONFIG_KEYS,
-  type OxlintConfigFile,
-  type OxlintModulePlan,
-  type PreparedOxlintConfigs,
-} from './shared.ts';
+import type { OxlintConfigFile, OxlintModulePlan, PreparedOxlintConfigs } from './shared.ts';
+import { findPackageDir, OXLINT_OWNER_CONFIG_KEYS } from './shared.ts';
 
 interface OxlintConfigCache {
-  sources: Map<string, Record<string, unknown>>;
+  sources: Map<string, JsonObject>;
   files: Map<string, OxlintConfigFile>;
 }
 
@@ -32,7 +30,7 @@ function createConfigCache(): OxlintConfigCache {
 export function resolveOxlintConfigExtends(
   configPath: string,
   cache = createConfigCache(),
-  stack: string[] = [],
+  stack: Array<string> = [],
 ): OxlintConfigFile {
   // Windows collapses parent components before following directory junctions.
   // POSIX follows the directory link first, so its physical parent is the context.
@@ -48,13 +46,14 @@ export function resolveOxlintConfigExtends(
   }
   let source = cache.sources.get(sourcePath);
   if (!source) {
-    const errors: ParseError[] = [];
-    source = parseJsonc(fs.readFileSync(sourcePath, 'utf8'), errors, {
+    const errors: Array<ParseError> = [];
+    const parsed: unknown = parseJsonc(fs.readFileSync(sourcePath, 'utf8'), errors, {
       allowTrailingComma: true,
-    }) as Record<string, unknown>;
-    if (errors.length > 0 || !source || typeof source !== 'object' || Array.isArray(source)) {
+    });
+    if (errors.length > 0 || !isJsonObject(parsed)) {
       throw new Error(`Invalid Oxlint JSON config: ${filename}`);
     }
+    source = parsed;
     cache.sources.set(sourcePath, source);
   }
   // Parsing is shared by source identity, but relative paths belong to each declaring config.
@@ -63,11 +62,11 @@ export function resolveOxlintConfigExtends(
   const inherited = config.extends;
   if (
     inherited !== undefined &&
-    (!Array.isArray(inherited) || inherited.some((entry) => typeof entry !== 'string'))
+    (!Array.isArray(inherited) || !inherited.every((entry) => typeof entry === 'string'))
   ) {
     throw new Error(`Expected an array of file paths in ${filename}: extends`);
   }
-  const extendsPaths = ((inherited ?? []) as string[]).map((entry) =>
+  const extendsPaths = (inherited ?? []).map((entry) =>
     path.resolve(path.dirname(filename), entry),
   );
   const children = extendsPaths.map((childPath) => {
@@ -75,12 +74,12 @@ export function resolveOxlintConfigExtends(
     child.shared = true;
     return child;
   });
-  if (inherited !== undefined) {
-    config.extends = children.map((child) => child.config);
-  }
   const file: OxlintConfigFile = {
     filename,
-    config,
+    config:
+      inherited === undefined
+        ? config
+        : { ...config, extends: children.map((child) => child.config) },
     extends: children,
     extendsPaths,
   };
@@ -88,11 +87,11 @@ export function resolveOxlintConfigExtends(
   return file;
 }
 
-export function prepareOxlintConfigs(projectPaths: string[]): PreparedOxlintConfigs {
-  const configs: PreparedOxlintConfigs = new Map();
+export function prepareOxlintConfigs(projectPaths: Array<string>): PreparedOxlintConfigs {
+  const configs: PreparedOxlintConfigs['configs'] = new Map();
   const cache = createConfigCache();
   for (const projectPath of projectPaths) {
-    const filename = detectConfigs(projectPath).oxlintConfig;
+    const filename = detectOxlintConfig(projectPath);
     if (!filename) {
       continue;
     }
@@ -105,9 +104,9 @@ export function prepareOxlintConfigs(projectPaths: string[]): PreparedOxlintConf
   }
   // An owner must also import its source when another consumer reaches it through an alias.
   const sharedSources = new Set(
-    [...cache.files.values()]
-      .filter((file) => file.shared)
-      .map((file) => fs.realpathSync(file.filename)),
+    [...cache.files.values()].flatMap((file) =>
+      file.shared ? [fs.realpathSync(file.filename)] : [],
+    ),
   );
   // An unreadable consumer can still refer to any workspace's own config.
   // Keep those owners in modules so a later repair cannot create an inline copy.
@@ -123,10 +122,11 @@ export function prepareOxlintConfigs(projectPaths: string[]): PreparedOxlintConf
       file.shared = true;
     }
   }
-  return configs;
+  return { configs };
 }
 
-function collectConfigFiles(file: OxlintConfigFile, target: Set<OxlintConfigFile>): void {
+/** Add a config and all files that it extends to `target`. */
+export function collectConfigFiles(file: OxlintConfigFile, target: Set<OxlintConfigFile>): void {
   if (target.has(file)) {
     return;
   }
@@ -134,6 +134,21 @@ function collectConfigFiles(file: OxlintConfigFile, target: Set<OxlintConfigFile
   for (const child of file.extends) {
     collectConfigFiles(child, target);
   }
+}
+
+/** The real paths of all workspace configs and of the JSON files that they extend. */
+export function oxlintGraphPaths({ configs }: PreparedOxlintConfigs): ReadonlySet<string> {
+  const files = new Set<OxlintConfigFile>();
+  for (const migration of configs.values()) {
+    if (!(migration instanceof Error)) {
+      collectConfigFiles(migration.file, files);
+    }
+  }
+  return new Set(
+    [...configs.keys(), ...Array.from(files, (file) => file.filename)].map((filename) =>
+      fs.realpathSync(filename),
+    ),
+  );
 }
 
 /** Identify a completed merge by its original workspace path and JSON graph. */
@@ -147,14 +162,14 @@ export function oxlintMigrationMarker(
   }
   const files = new Set<OxlintConfigFile>();
   collectConfigFiles(root, files);
-  const inputs: unknown[] = [relative(filename)];
+  const inputs: Array<unknown> = [relative(filename)];
   for (const file of files) {
     const config = { ...file.config };
     delete config.extends;
     inputs.push([relative(file.filename), config, file.extendsPaths.map(relative)]);
   }
-  const serialized = JSON.stringify(inputs, (_key, value) => {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
+  const serialized = JSON.stringify(inputs, (_key, value: JsonValue) => {
+    if (isObjectValue(value)) {
       return Object.fromEntries(
         Object.keys(value)
           .toSorted()
@@ -167,12 +182,12 @@ export function oxlintMigrationMarker(
   return `// vp migrate: merged ${encodeURIComponent(relative(filename))} (${digest}).`;
 }
 
-function configPathInRealDirectory(filename: string): string {
+export function configPathInRealDirectory(filename: string): string {
   return path.join(fs.realpathSync(path.dirname(filename)), path.basename(filename));
 }
 
 /** Retain each link in a chain, without conflating independent aliases of its target. */
-function retainConfigPath(filename: string, retained: Set<string>): void {
+export function retainConfigPath(filename: string, retained: Set<string>): void {
   filename = configPathInRealDirectory(filename);
   while (!retained.has(filename)) {
     retained.add(filename);
@@ -186,7 +201,10 @@ function retainConfigPath(filename: string, retained: Set<string>): void {
 }
 
 /** Retained JSON consumers still need their full inheritance graph on disk. */
-export function removeMigratedOxlintConfigs(configs: PreparedOxlintConfigs): boolean {
+export function removeMigratedOxlintConfigs(
+  { configs }: PreparedOxlintConfigs,
+  referenced: ReadonlySet<string> = new Set(),
+): boolean {
   const files = new Set<OxlintConfigFile>();
   const retained = new Set<OxlintConfigFile>();
   const retainedPaths = new Set<string>();
@@ -200,7 +218,7 @@ export function removeMigratedOxlintConfigs(configs: PreparedOxlintConfigs): boo
     }
     const { file, migrated } = migration;
     collectConfigFiles(file, files);
-    if (!migrated) {
+    if (!migrated || referenced.has(filename)) {
       retainConfigPath(filename, retainedPaths);
       collectConfigFiles(file, retained);
       continue;
@@ -270,7 +288,7 @@ function relativeImport(from: string, to: string): string {
 
 function printConfig(
   config: OxlintConfig,
-  inheritedNames: string[],
+  inheritedNames: Array<string>,
   {
     pluginExpression,
     ownerConfigName,
@@ -338,20 +356,29 @@ export function prepareOxlintConfigModules(
   config: OxlintConfig,
   viteConfigPath: string,
   workspaceRoot: string,
+  sanitize: (file: OxlintConfigFile, config: OxlintConfig) => void,
 ): OxlintModulePlan {
   viteConfigPath = fs.realpathSync(viteConfigPath);
   const viteConfigDir = path.dirname(viteConfigPath);
   const source = fs.readFileSync(viteConfigPath, 'utf8');
   const names = new Set<string>();
-  const { ast } = JSON.parse(analyzeMigrationSource(viteConfigPath, source), (key, value) => {
-    if (key === 'name' && typeof value === 'string') {
-      names.add(value);
-    }
-    return value;
-  }) as { ast: { node: Program } };
+  const analysis: unknown = JSON.parse(
+    analyzeMigrationSource(viteConfigPath, source),
+    (key, value: unknown) => {
+      if (key === 'name' && typeof value === 'string') {
+        names.add(value);
+      }
+      return value;
+    },
+  );
+  const ast =
+    isJsonObject(analysis) && isObjectValue(analysis.ast) && isObjectValue(analysis.ast.node)
+      ? analysis.ast.node
+      : undefined;
   if (
     /\.c[jt]s$/.test(viteConfigPath) ||
-    !ast.node.body.some((node) => node.type === 'ExportDefaultDeclaration')
+    !Array.isArray(ast?.body) ||
+    !ast.body.some((node) => isObjectValue(node) && node.type === 'ExportDefaultDeclaration')
   ) {
     throw new Error('Shared Oxlint configs require a Vite config with an ESM default export');
   }
@@ -390,7 +417,13 @@ export function prepareOxlintConfigModules(
         resolver ??= new ResolverFactory({ conditionNames: ['module-sync', 'node', 'import'] });
         const original = resolver.sync(configDir, specifier);
         const migrated = resolver.sync(viteConfigDir, specifier);
-        if (original.path && original.path !== migrated.path) {
+        // The target can be missing before an install or a build, but a `#` specifier
+        // always uses the closest package.json.
+        const resolvesDifferently = original.path
+          ? original.path !== migrated.path
+          : specifier.startsWith('#') &&
+            findPackageDir(configDir) !== findPackageDir(viteConfigDir);
+        if (resolvesDifferently) {
           throw new Error(
             `JS plugin "${specifier}" in ${file.filename} resolves differently from the Vite config directory; migrate this plugin manually`,
           );
@@ -428,7 +461,7 @@ export function prepareOxlintConfigModules(
     const inherited = file.extends.map((child, index) => {
       const name = `oxlintConfig${index + 1}`;
       imports.push(
-        `import ${name} from ${JSON.stringify(relativeImport(filename, generate(child, sourceConfig.extends![index])))};`,
+        `import ${name} from ${JSON.stringify(relativeImport(filename, generate(child, sourceConfig.extends?.[index] ?? child.config)))};`,
       );
       return name;
     });
@@ -445,6 +478,7 @@ export function prepareOxlintConfigModules(
       return `fileURLToPath(new URL(${JSON.stringify(url)}, import.meta.url))`;
     }
     const config = structuredClone(sourceConfig);
+    sanitize(file, config);
     ensureSvelteRuneGlobals(config);
     const body = printConfig(config, inherited, { pluginExpression });
     if (needsFileUrl) {
@@ -454,7 +488,7 @@ export function prepareOxlintConfigModules(
     return filename;
   }
 
-  const imports: string[] = [];
+  const imports: Array<string> = [];
   let nextName = 1;
   const inherited = importedFiles.map((file, index) => {
     let name: string;
@@ -463,7 +497,7 @@ export function prepareOxlintConfigModules(
     } while (names.has(name));
     names.add(name);
     imports.push(
-      `import ${name} from ${JSON.stringify(relativeImport(viteConfigPath, generate(file, config.extends![index])))};`,
+      `import ${name} from ${JSON.stringify(relativeImport(viteConfigPath, generate(file, config.extends?.[index] ?? file.config)))};`,
     );
     return name;
   });

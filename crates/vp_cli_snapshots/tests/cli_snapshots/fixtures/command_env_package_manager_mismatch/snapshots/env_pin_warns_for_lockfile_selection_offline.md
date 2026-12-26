@@ -7,7 +7,7 @@
 ## `vpt touch-file pnpm-lock.yaml`
 
 
-## `NPM_CONFIG_REGISTRY=http://127.0.0.1:9 vp env pin yarn@4.12.0 --no-install`
+## `VP_PM_REGISTRY=http://127.0.0.1:9 vp env pin yarn@4.12.0 --no-install`
 
 lockfile 不匹配警告不依赖于 registry 解析
 

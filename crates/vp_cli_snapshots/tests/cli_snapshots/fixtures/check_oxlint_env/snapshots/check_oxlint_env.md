@@ -7,5 +7,5 @@
 **退出代码：** 1
 
 ```
-Failed to find tsgolint executable: OXLINT_TSGOLINT_PATH points to './invalid-path' which does not exist
+Failed to find type-aware linter executable: OXLINT_TSGOLINT_PATH points to './invalid-path' which does not exist
 ```

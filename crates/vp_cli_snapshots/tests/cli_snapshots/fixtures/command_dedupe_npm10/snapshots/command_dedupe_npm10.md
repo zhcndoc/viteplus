@@ -58,6 +58,22 @@ found 0 vulnerabilities
 }
 ```
 
+## `vp dedupe --check --lockfile-only`
+
+**Exit code:** 1
+
+```
+npm dedupe cannot combine --check with --lockfile-only or --silent.
+```
+
+## `vp dedupe --check --silent`
+
+**Exit code:** 1
+
+```
+npm dedupe cannot combine --check with --lockfile-only or --silent.
+```
+
 ## `vp dedupe -- --loglevel=warn`
 
 支持透传参数

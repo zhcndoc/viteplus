@@ -1,25 +1,25 @@
-# 带环境的命令版本
+# command_version_with_env
 
 ## `vp --version`
 
 ```
-VITE+ - Web 统一工具链
+VITE+ - The Unified Toolchain for the Web
 
 vp <version>
 
-本地 vite-plus：
+Local vite-plus:
   vite-plus  <version>
 
-工具：
-  vite             <version>
-  rolldown         <version>
-  vitest           <version>
-  oxfmt            <version>
-  oxlint           <version>
-  oxlint-tsgolint  <version>
-  tsdown           <version>
+Tools:
+  vite      <version>
+  rolldown  <version>
+  vitest    <version>
+  oxfmt     <version>
+  oxlint    <version>
+  tsrs      <version>
+  tsdown    <version>
 
-环境：
-  包管理器         pnpm <version>
+Environment:
+  Package manager  pnpm <version>
   Node.js          <version> (engines.node)
 ```

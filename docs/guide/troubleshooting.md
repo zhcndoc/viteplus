@@ -8,12 +8,13 @@ Vite+ 1.0 已发布。我们会持续改进，并欢迎社区反馈。如果有�
 
 ## 支持的工具版本
 
-自动迁移对现有 Vite 和 Vitest 依赖项要求以下最低版本：
+自动迁移要求项目使用的工具满足以下最低版本：
 
 - Vite 7 或更高版本
 - Vitest 4 或更高版本
+- electron-vite 6 或更高版本
 
-如果你正在迁移一个现有项目，并且它仍然依赖旧版本的 Vite 或 Vitest，请先升级这些依赖，然后再采用 Vite+。
+如果现有项目依赖更早的版本，请先升级这些工具，再采用 Vite+。
 
 运行 `vp toolchain` 可显示本地 Vite+ 软件包中的版本。运行 `vp toolchain --global` 可显示全局 Vite+ 版本中的版本。
 
@@ -22,7 +23,7 @@ Vite+ 1.0 已发布。我们会持续改进，并欢迎社区反馈。如果有�
 - 确认 `vite.config.ts` 中已启用 `lint.options.typeAware` 和 `lint.options.typeCheck`
 - 检查你的 `tsconfig.json` 是否仍在使用 `compilerOptions.baseUrl`
 
-由 `tsgolint` 驱动的 Oxlint 类型检查器路径不支持 `baseUrl`。`vp migrate` 和 `vp lint --init` 会尝试在启用类型感知 lint 之前运行 `vp dlx @andrewbranch/ts5to6 --fixBaseUrl <tsconfig path>` 修复。如果该修复失败或被拒绝，Vite+ 会跳过 `typeAware` 和 `typeCheck`。
+Oxlint 使用的 `tsrs` 类型检查器不支持 `baseUrl`。`vp migrate` 和 `vp lint --init` 会在启用类型感知检查前尝试运行 `vp dlx @andrewbranch/ts5to6 --fixBaseUrl <tsconfig path>` 进行修复。如果修复失败或被拒绝，Vite+ 会跳过 `typeAware` 和 `typeCheck`。
 
 ## 嵌套 lint 或格式配置未生效
 
@@ -86,11 +87,13 @@ export default defineConfig({
 });
 ```
 
+<a id="slow-config-loading-caused-by-heavy-plugins"></a>
+
 ## 由于重型插件导致的配置加载缓慢
 
 当 `vite.config.ts` 在顶层导入插件时，这些插件会在每次执行命令时被求值，包括 `vp lint`、`vp fmt`、编辑器集成以及长生命周期的后台进程。这会使配置加载变慢，并可能触发插件初始化的副作用，例如读取文件、启动监听器或连接到服务。
 
-使用 `lazyPlugins` 可在 vite-plus 仅为读取元数据而加载你的配置时跳过插件工厂（`lint`、`fmt`、`check`、`staged`、`pack`、`create`、`run`/`cache` 任务查找，以及编辑器工具）。当 Vite 真正运行时，插件仍会加载：`dev`、`build`、`test`、`preview`，以及你的脚本所启动的任何构建（例如 `vp run` 任务、`vp exec`）：
+在顶层 `plugins` 数组中使用 `lazyPlugins`，可在命令只从配置文件读取设置时跳过插件初始化。`vp dev`、`vp build`、`vp test` 和 `vp preview` 等命令仍会加载插件。
 
 ```ts [vite.config.ts]
 import myPlugin from 'vite-plugin-foo';
@@ -101,7 +104,9 @@ export default defineConfig({
 });
 ```
 
-对于应当延迟导入的重型插件，将其与动态 `import()` 结合使用：
+默认情况下，`vp pack` 会跳过这些顶层插件。它仍会加载 [`pack.plugins`](./pack.md#plugins) 中的延迟插件。使用 `vp pack --from-vite` 可同时加载两组插件。
+
+如果要推迟导入本身，请在回调中使用动态 `import()`。
 
 ```ts [vite.config.ts]
 import { defineConfig, lazyPlugins } from 'vite-plus';

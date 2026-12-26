@@ -25,8 +25,8 @@ pnpm 使用其独立模式
     "version": "<version>",
     "source": "VP_PNPM_VERSION",
     "bin_paths": {
-      "pnpm": "<home>/.vite-plus/package_manager/pnpm/<version>/pnpm/bin/pnpm",
-      "pnpx": "<home>/.vite-plus/package_manager/pnpm/<version>/pnpm/bin/pnpx"
+      "pnpm": "<home>/.vite-plus/package_manager/pnpm/.cache-v1/<version>/r-<key>/pnpm/bin/pnpm",
+      "pnpx": "<home>/.vite-plus/package_manager/pnpm/.cache-v1/<version>/r-<key>/pnpm/bin/pnpx"
     },
     "installed": false,
     "mode": "system_first"
@@ -45,8 +45,8 @@ bun 保持共享的托管模式
     "version": "<version>",
     "source": "VP_BUN_VERSION",
     "bin_paths": {
-      "bun": "<home>/.vite-plus/package_manager/bun/<version>/bun/bin/bun",
-      "bunx": "<home>/.vite-plus/package_manager/bun/<version>/bun/bin/bunx"
+      "bun": "<home>/.vite-plus/package_manager/bun/.cache-v1/<version>/r-<key>/bun/bin/bun",
+      "bunx": "<home>/.vite-plus/package_manager/bun/.cache-v1/<version>/r-<key>/bun/bin/bunx"
     },
     "installed": false,
     "mode": "managed"
@@ -79,8 +79,8 @@ pnpm 恢复为共享的托管模式
     "version": "<version>",
     "source": "VP_PNPM_VERSION",
     "bin_paths": {
-      "pnpm": "<home>/.vite-plus/package_manager/pnpm/<version>/pnpm/bin/pnpm",
-      "pnpx": "<home>/.vite-plus/package_manager/pnpm/<version>/pnpm/bin/pnpx"
+      "pnpm": "<home>/.vite-plus/package_manager/pnpm/.cache-v1/<version>/r-<key>/pnpm/bin/pnpm",
+      "pnpx": "<home>/.vite-plus/package_manager/pnpm/.cache-v1/<version>/r-<key>/pnpm/bin/pnpx"
     },
     "installed": false,
     "mode": "managed"
