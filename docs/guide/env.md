@@ -1,8 +1,8 @@
-# 环境
+# 环境 {#environment}
 
 `vp env` 管理完整的 JavaScript 环境：一个 Node.js 运行时和一个选定的包管理器。npm、pnpm、Yarn 和 Bun 是同级的包管理器系列。它属于[全局 CLI](/guide/global-cli)，不包含在项目本地的 `vite-plus` 包中。
 
-## 概述
+## 概述 {#overview}
 
 可以将项目环境视为两个独立选择的组件：
 
@@ -30,18 +30,18 @@ vp env pin 22.0.0 pnpm@10.18.0  # Also both components
 
 使用 `vp env pin` 保存项目版本，使用 `vp env default` 设置回退版本，使用 `vp env use` 为当前 shell 覆盖版本。运行 `vp env current` 查看解析后的环境。
 
-## Node.js 选择 {#node-js-selection}
+## Node.js Selection
 
 为了选择项目的 Node.js 版本，Vite+ 会先检查当前目录，然后沿父目录向上遍历。距离最近的包含受支持声明的目录优先。在每个目录中，来源按以下顺序检查：
 
 1. `.node-version` 文件
 2. `package.json` 中的 `devEngines.runtime`（[devEngines 标准](https://docs.npmjs.com/cli/v11/configuring-npm/package-json#devengines)）
-3. `package.json` 中的 `engines.node`
+3. `engines.node` in `package.json`
 4. `.nvmrc` 文件
 
 版本为范围时，Vite+ 会使用满足范围的最高已安装版本，优先选用 LTS。只有没有匹配版本时才会下载。要获取较新的版本，请运行 `vp env install <version>`。
 
-如果没有目录声明版本，Vite+ 会使用全局默认版本（`vp env default`），其次是最新的 LTS。如果模板不支持该版本，`vp create` 可以[选择其他版本](/guide/create#node-js-version-for-npm-templates)。
+如果没有目录声明版本，Vite+ 会使用全局默认值（`vp env default`），再回退到最新 LTS。也可以将默认值设为[系统上的 Node.js](#system-node-js-as-the-default)。对于不支持该版本的模板，`vp create` 可以[选择其他版本](/guide/create#node-js-version-for-npm-templates)。
 
 `lts` 别名会选择最新的 LTS 版本。`latest` 别名会选择最新的稳定版本，无论是否为 LTS，并跳过 `27.0.0-alpha.0.0.0` 等预发布版本。要使用预发布版本，请指定其确切版本。
 
@@ -64,13 +64,29 @@ pmOnFail: ignore
 `runtimeOnFail: ignore` 也会影响其他已声明的运行时，包括 Bun 和 Deno。如果项目依赖 pnpm 管理这些运行时，请在启用此设置前考虑这一点。现有项目切换到此策略后，下次安装可能会更改 `pnpm-lock.yaml` 中的运行时条目；请检查并将这些更改与配置一同提交。
 :::
 
-<a id="package-manager-selection"></a>
+### 将系统 Node.js 用作默认版本 {#system-nodejs-as-the-default}
 
-## 包管理器选择
+如果要保留已有的 Node.js，例如由 Homebrew 或 mise 提供的版本，请将默认值设置为 `system`：
 
-包管理器选择使用以下优先级：
+```bash
+vp env default system
+```
 
-1. 显式命令覆盖
+- 声明了版本的项目会使用托管的 Node.js。`VP_NODE_VERSION` 和 `vp env use` 也同样适用。
+- 在其他目录中，运行 `node` 时会使用 `PATH` 上位于 Vite+ Shim 之后的下一个 `node`。Vite+ 不会下载。`node_modules` 中软件包的 `engines.node` 不会影响版本选择。
+- 如果 `PATH` 上没有其他 `node`，Vite+ 会使用最新 LTS 版本。
+
+npm 随选中的 Node.js 提供，除非设置了[软件包管理器版本](#package-manager-selection)。`vp exec`、`vp run` 和 `vpx` 等 `vp` 命令遵循相同规则。[全局软件包](/guide/package-management/global-packages#storage-node-js-and-npm)使用最新 LTS 版本。
+
+请保持托管模式（`vp env on`）来使用这个默认值。`vp env off` 会在已声明版本的项目中也优先使用系统 Node.js。
+
+如果下一个 `node` 由版本管理器提供，就由该管理器选择版本。如果它没有为当前目录选择版本，则使用 `PATH` 上在它之后的 `node`。如果某个管理器会给 `node` 添加参数，可能会不断重新启动 Vite+ Shim。此时 Shim 会报错并停止。请在该管理器中选定版本，或设置其他默认值。
+
+## Package-Manager Selection
+
+Package-manager selection uses this priority:
+
+1. Explicit command override
 2. `VP_PACKAGE_MANAGER`
 3. 顶层 `packageManager`
 4. `devEngines.packageManager`
@@ -82,10 +98,10 @@ pmOnFail: ignore
 
 | 变量              | Shim                        |
 | ----------------- | --------------------------- |
-| `VP_NPM_VERSION`  | `npm`、`npx`                |
-| `VP_PNPM_VERSION` | `pnpm`、`pnpx`、`pn`、`pnx` |
-| `VP_YARN_VERSION` | `yarn`、`yarnpkg`           |
-| `VP_BUN_VERSION`  | `bun`、`bunx`               |
+| `VP_NPM_VERSION`  | `npm`, `npx`                |
+| `VP_PNPM_VERSION` | `pnpm`, `pnpx`, `pn`, `pnx` |
+| `VP_YARN_VERSION` | `yarn`, `yarnpkg`           |
+| `VP_BUN_VERSION`  | `bun`, `bunx`               |
 
 这些变量接受版本号、范围或 npm dist-tag，例如 `10.18.0`、`10`、`latest` 或 `latest-10`，并覆盖相应 shim 的项目版本和默认版本。它们不会改变 `vp install` 所选择的管理器或版本。`VP_NPM_VERSION` 还会为[全局包](/guide/package-management/global-packages#storage-node-js-and-npm)选择 npm。
 
@@ -106,7 +122,7 @@ VP_PNPM_VERSION=10.20.0 pnpm --version
 
 - `pmOnFail` 或 `devEngines` 条目的 `onFail` 不是 `download`。
 - `lockfile` 为 `false`，例如使用 `--no-lockfile` 时。
-- `PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS` 为 `false`。
+- `PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS` is `false`.
 - 所用命令会由启动它的 pnpm 版本直接执行，例如 `pnpm dlx`、全局安装，或不带 `--location project` 的 `pnpm config get`。
 
 Vite+ 按与 pnpm 相同的来源和优先级读取 `pmOnFail`、`lockfile` 和 `lockfileDir`，依次为命令行、`PNPM_CONFIG_*` 环境变量和 `pnpm-workspace.yaml`。`pmOnFail` 还可以来自 pnpm 的全局 `config.yaml`，其优先级最低。这里的命令行可以是 `pnpm` shim 的命令行、`vp install --no-lockfile` 等 vp 命令的命令行，或 `vp env exec --node <version>` 执行的 pnpm 命令的命令行。脚本名后的选项属于脚本，因此 `pnpm build --dir ../dist` 和 `pnpm run build --dir ../dist` 使用当前项目的 pnpm。
@@ -115,7 +131,7 @@ Vite+ 按与 pnpm 相同的来源和优先级读取 `pmOnFail`、`lockfile` 和 
 
 切换注册表后，`vp env list` 可能仍会显示来自原注册表的版本，但 Vite+ 无法离线使用这些版本。
 
-项目选择仅适用于对应的 shim。例如，pnpm 控制 `pnpm`、`pnpx`、`pn` 和 `pnx`；调用 `npm` 仍会独立解析 npm。如果没有匹配的项目选择，指定的 shim 会使用其配置的默认版本；如果未配置，则使用最新版本且不会提示。`npm` shim 会回退到 Node.js 捆绑的 npm。当没有项目版本或全局默认版本时，`vp env use npm` 会为当前 shell 选择最新的独立 npm 版本。
+A project selection applies only to its matching shims. For example, pnpm controls `pnpm`, `pnpx`, `pn`, and `pnx`; invoking `npm` still resolves npm independently. Without a matching project selection, a named shim uses its configured default version and otherwise uses the latest release without prompting. The npm shim falls back to Node's bundled npm. `vp env use npm` selects standalone npm's latest release for the current shell when no project version or global default is configured.
 
 包管理器规格遵循 npm 的顺序：确切版本、semver 范围，然后是 dist-tag。`default` 是 `latest` 的别名；但对于 npm，它表示选择 `PATH` 中的 npm。
 
@@ -127,7 +143,7 @@ Vite+ 使用你的 [npm 注册表设置](/guide/global-cli#npm-config-registry)�
 
 `pn` 与 `pnpm` 使用相同的托管二进制文件，`pnx` 与 `pnpx` 使用相同的托管二进制文件（`pnpm dlx`）。这些别名也适用于 v11 之前的托管 pnpm 版本。
 
-## 环境模式
+## 环境模式 {#environment-modes}
 
 托管模式默认开启，因此 Node.js 和已配置的包管理器 shim 会通过 Vite+ 进行解析，并为当前项目选择正确的版本。用户启用环境管理后，新安装程序会为 npm、pnpm、Yarn 和 Bun 记录托管模式。
 
@@ -156,11 +172,9 @@ vp env off
 
 使用 `pm` 会为当前支持的所有包管理器记录所选模式，并替换它们各自的选择。不带范围的 `on` 或 `off` 也会执行相同操作，同时更改 Node.js。
 
-## 命令
+## 命令 {#commands}
 
-<a id="setup"></a>
-
-### 设置
+### 设置 {#setup}
 
 - `vp env setup` 会在解析后的 bin 目录中创建或更新工具 shim，并写入 shell 设置脚本。
 - `vp env setup --refresh` 会根据已保存的偏好重新创建 Vite+ shim 并生成 shell 设置脚本。
@@ -203,22 +217,19 @@ vp-use --unset
 
 在 CI 中，`vp env use` 无需 shell 初始化即可运行。它会在解析后的状态目录中，为每个运行时或包管理器写入一个临时会话文件，例如 `.session-node-version` 或 `.session-pnpm-version`。同一任务中后续的 shim 调用会使用这些文件解析相同的环境。
 
-<a id="shell-completion"></a>
-
-#### Shell 补全
+#### Shell 补全 {#shell-completion}
 
 全局 CLI 支持在 Bash、Zsh、Fish、Nushell 和 PowerShell 中使用 Tab 补全。运行 `vp env setup` 并按照打印出的 Shell 设置说明启用此功能。按 Tab 可补全命令或 `vp run` 和 `vpr` 后的[任务名称](/guide/run#overview)。任务补全会读取项目文件，无须启动 Node.js 或运行项目代码。
 
 - **Zsh**：如果 shell 尚未初始化补全，请在加载设置脚本前运行 `autoload -Uz compinit; compinit`
 - **Nushell**：补全要求 `PATH` 中存在 `fish`。请使用 Nushell 0.112.1 或更高版本；参见 [Nushell 版本](/guide/global-cli#nushell-version)。
 
-<a id="manage"></a>
-
-### 管理
+### Manage
 
 - `vp env default` 显示全局 Node.js 默认版本和各个已配置的包管理器版本。未限定的版本用于设置 Node.js；`pnpm@10.18.0` 等限定规格会设置相应包管理器 shim 的默认版本，而不会替换 Bun、Yarn 或 npm 的默认值。除非指定范围，否则 `--unset` 会清除所有默认值。
 - `vp env default <version>` 会先安装选定版本再保存设置，因此下载失败不会更改原来的默认值。使用 `--no-install` 可以先保存默认值，首次使用时再下载。
 - `vp env default <lts|latest>` 和 `pnpm@latest`、`pnpm@latest-10` 等包管理器 dist-tag 会在每次使用时重新解析，因此默认值会跟随对应标签；`latest` 也会跟随新的主版本。其他版本和范围（例如 `24` 或 `pnpm@10`）会在设置时解析为确切版本。
+- `vp env default system` 会在未指定项目版本的目录使用系统上的 Node.js。请参阅[将系统 Node.js 用作默认版本](#system-node-js-as-the-default)。
 - `vp env pin` 显示或写入项目固定版本。Node.js 固定版本使用当前目录。包管理器固定版本使用 workspace 根目录的 `package.json`；不在 workspace 中时则使用当前项目的 `package.json`。固定两个组件时可能会更新两个不同的文件。
 
   为保持兼容性，现有的 `.node-version` 和顶层 `packageManager` 字段仍会更新。如果当前目录中的 `.nvmrc` 是生效的 Node.js 来源，就会更新该文件，并保留注释及其他非版本内容；否则 Vite+ 会写入对应的 `devEngines` 条目。
@@ -236,11 +247,11 @@ vp-use --unset
   如果 Vite+ 无法确认先前的安装，就会下载并验证包管理器。如需准备离线使用，请在联网时于项目中运行 `vp env install pm`。
 
 - `vp env uninstall` 会移除根据显式版本或选择器（如 `22` 或 `lts`）解析出的 Node.js 版本。选择器依据 Node.js 发行版索引解析，不限于已安装的版本，版本范围还会优先选择 LTS，因此建议指定确切版本。包管理器必须指定带名称的确切版本，例如 `pnpm@10.18.0`。该操作会移除各注册表和完整性哈希下该版本的所有缓存副本。
-- `vp env clean` 移除未使用的安装。可使用 `clean node`、`clean pm` 或指定具体的管理器。当前版本和已配置的默认版本会保留。清理 Node.js 时还会移除安装中断留下的未完成下载。
+- `vp env clean` 会移除未使用的安装。可使用 `clean node`、`clean pm` 或指定具体的管理器。当前版本和配置的默认版本会保留。默认值为 `system` 时，也会保留全局包和 Vite+ 自身使用的 Node.js 版本。清理 Node.js 时还会移除安装中断留下的未完成下载。
 - `vp env exec` 在解析后的环境中运行命令。使用 `--node` 和 `--package-manager`；`--npm` 是 `--package-manager npm@…` 的别名。
 - `vp node` 使用解析后的 Node.js 运行时，并向子进程提供选定的包管理器路径。它会直接运行 Node.js，因此 TypeScript 文件仅使用 Node.js 的类型剥离功能；[`vpx <file>`](/guide/vpx#running-scripts) 则使用相同运行时并提供完整的 TypeScript 支持。
 
-### 检查
+### 检查 {#inspect}
 
 - `vp env current` 显示当前解析后的环境
 - `vp env doctor` 运行环境诊断。追加 `node` 聚焦 Node.js，追加 `pm` 检查所有包管理器，或追加 `npm`、`pnpm`、`yarn` 或 `bun` 检查指定的包管理器
@@ -248,13 +259,13 @@ vp-use --unset
 - `vp env list` 显示已安装、供日常使用的受管理 Node.js 版本和包管理器，不含仅用于[全局 CLI 设置](/guide/global-cli#install)的 pnpm 副本。使用 `vp env list node` 等选择器可缩小输出范围。
 - `vp env list-remote` 并发获取 Node.js 和全部四个包管理器注册表；选择器可缩小网络请求范围。`--lts` 会隐式选择 Node.js
 
-## 项目设置
+## 项目设置 {#project-setup}
 
 - 使用 `vp env pin` 固定项目版本
 - 正常使用 `vp install`、`vp dev` 和 `vp build`
 - 让 Vite+ 为项目选择正确的运行时。
 
-## 示例
+## 示例 {#examples}
 
 ```bash
 # Setup
@@ -277,6 +288,7 @@ vp env use --unset pm         # Remove all package-manager session versions
 # Manage (global)
 vp env default lts            # Always use the latest LTS, including new majors
 vp env default node@24        # Pin the Node.js default to an exact version
+vp env default system         # Use the system Node.js without a project version
 vp env default pnpm@10        # Pin the pnpm default to an exact version
 vp env clean                  # Remove unused managed Node.js and package manager versions
 
@@ -296,7 +308,7 @@ vp node script.js             # Shorthand: run a Node.js script with the resolve
 vp node -e "console.log(1+1)" # Shorthand: forward any node flag or argument
 ```
 
-## JSON 输出
+## JSON 输出 {#json-output}
 
 `current`、`list` 和 `list-remote` 的 JSON 输出按组件组织。`current --json` 返回同级的 `node` 和 `package_manager` 对象：
 
@@ -351,7 +363,7 @@ vp node -e "console.log(1+1)" # Shorthand: forward any node flag or argument
 
 选择器会省略未选择的顶层字段或包管理器系列。注册表列表采用全有或全无模式：当任意选定的注册表请求失败时，Vite+ 不会输出部分的人类可读结果或 JSON 结果。
 
-## 自定义 Node.js 镜像
+## 自定义 Node.js 镜像 {#custom-nodejs-mirror}
 
 设置 `VP_NODE_DIST_MIRROR` 可使用镜像查询和下载 Node.js 版本。默认 URL 取决于当前平台。
 
@@ -371,7 +383,7 @@ echo 'export VP_NODE_DIST_MIRROR=https://my-mirror.example.com/nodejs/dist' >> ~
 
 防火墙规则参见[网络主机](/guide/global-cli#network-hosts)。
 
-## Node.js 签名验证
+## Node.js 签名验证 {#nodejs-signature-verification}
 
 从官方 `nodejs.org` 发行版安装 Node.js 时，Vite+ 会下载带 PGP 签名的 `SHASUMS256.txt.asc`，并在信任任何校验和之前，使用随附的 Node.js 发布密钥对其进行验证。这可以防止 `SHASUMS256.txt` 被篡改并配套恶意压缩包的情况。下载的压缩包的 SHA-256 校验和随后始终会被验证。
 
@@ -399,10 +411,11 @@ VP_NODE_SKIP_SIGNATURE_VERIFY=1 vp env install 22
 ### 对应命令 {#command-equivalents}
 
 | 任务 | nvm | fnm | Vite+ |
-| ---------------------------------- | ------------------------- | --------------------------------- | ----------------------------------- |
+| ---------------------------------- | -------------------------- | --------------------------------- | ----------------------------------- |
 | 安装版本 | `nvm install 18` | `fnm install 18` | `vp env install 18` |
 | 在当前 Shell 中使用某个版本 | `nvm use 18` | `fnm use 18` | `vp env use 18` |
 | 设置默认版本 | `nvm alias default 18` | `fnm default 18` | `vp env default 18` |
+| 默认使用系统 Node.js | `nvm alias default system` | `fnm default system` | `vp env default system` |
 | 固定项目版本 | 编辑 `.nvmrc` | 编辑 `.node-version` | `vp env pin 18` |
 | 显示当前版本 | `nvm current` | `fnm current` | `vp env current` |
 | 列出已安装版本 | `nvm ls` | `fnm list` | `vp env list node` |
@@ -440,7 +453,7 @@ VP_NODE_SKIP_SIGNATURE_VERIFY=1 vp env install 22
 6. 使用 [`vp install -g`](/guide/package-management/global-packages) 重新安装需要的全局命令行工具。之前在 nvm 或 fnm 下使用 `npm install -g` 安装的包仍会留在各自工具的目录中。
 7. 检查完各项目后，即可卸载 nvm 或 fnm。
 
-### 旧版 Node.js {#older-node-js-releases}
+### Older Node.js Releases
 
 只要 Node.js 项目为你的操作系统和 CPU 架构发布了某版本的二进制文件，`vp env` 就能安装该版本。
 

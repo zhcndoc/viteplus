@@ -1,91 +1,23 @@
-# 添加 pnpm10 命令
-
-## `vp add --help`
-
-应显示帮助
-
-```
-添加软件包到依赖项
-
-用法：vp add [选项] <软件包>... [-- <透传参数>...]
-
-参数：
-  <软件包>...            要添加的软件包
-  [透传参数]...           要传递给软件包管理器的其他参数
-
-选项：
-  -P, --save-prod
-          保存到 `dependencies`（默认）
-  -D, --save-dev
-          保存到 `devDependencies`
-      --save-peer
-          保存到 `peerDependencies` 和 `devDependencies`
-  -O, --save-optional
-          保存到 `optionalDependencies`
-  -E, --save-exact
-          保存确切版本，而不是 semver 范围
-      --save-catalog-name <CATALOG_NAME>
-          将新的依赖项保存到指定的目录名称
-      --save-catalog
-          将新的依赖项保存到默认目录
-      --allow-build <NAMES>
-          A list of package names allowed to run postinstall
-      --ignore-scripts
-          Do not run lifecycle scripts
-      --no-optional
-          Do not install optionalDependencies
-      --frozen-lockfile
-          Don't update lockfile
-      --no-frozen-lockfile
-          Allow lockfile updates
-      --lockfile-only
-          Only update lockfile, don't install
-      --prefer-offline
-          Use cached packages when available
-      --offline
-          Only use packages already in cache
-  -f, --force
-          Force reinstall all dependencies
-      --no-lockfile
-          Don't read or generate lockfile
-      --shamefully-hoist
-          Hoist dependencies (pnpm, Bun <version>+)
-      --silent
-          Suppress Vite+ output and enable native silent mode where supported
-      --filter <PATTERN>
-          筛选 monorepo 中的软件包（可多次使用）
-  -w, --workspace-root
-          添加到工作区根目录
-      --workspace
-          仅在工作区中存在该软件包时添加（pnpm 特有）
-  -g, --global
-          全局安装
-      --node <NODE>
-          用于全局安装的 Node.js 版本（仅与 -g 一起使用）
-      --concurrency <CONCURRENCY>
-          并行运行的全局软件包安装数量（仅与 -g 一起使用）
-  -h, --help
-          显示帮助
-```
+# command_add_pnpm10
 
 ## `vp add`
 
-由于未指定任何软件包，应报错
+should error because no packages specified
 
-**退出代码：** 2
+**Exit code:** 2
 
 ```
-错误：未提供以下必需参数：
+error: the following required arguments were not provided:
   <PACKAGES>...
 
-用法：vp add <PACKAGES>... [-- <PASS_THROUGH_ARGS>...]
+Usage: vp add <PACKAGES>... [-- <PASS_THROUGH_ARGS>...]
 
-如需更多信息，请尝试使用“--help”。
+For more information, try '--help'.
 ```
 
 ## `vp add testnpm2 -D -- --loglevel=verbose --verbose`
 
-应将包添加为开发依赖项
+should add package as dev dependencies
 
 ```
 
@@ -110,7 +42,7 @@ Done in <duration> using pnpm <version>
 
 ## `vp add testnpm2 test-vite-plus-install --allow-build=test-vite-plus-install`
 
-应将软件包添加到依赖项中
+should add packages to dependencies
 
 ```
 
@@ -138,7 +70,7 @@ Done in <duration> using pnpm <version>
 
 ## `vp install test-vite-plus-package@1.0.0 --save-peer`
 
-应为 add 安装包别名
+should install package alias for add
 
 ```
 
@@ -146,9 +78,9 @@ peerDependencies:
  test-vite-plus-package 1.0.0
 
 devDependencies:
- test-vite-plus-package 1.0.0 已存在于 devDependencies 中，未移动到 dependencies。
+ test-vite-plus-package 1.0.0 already in devDependencies, was not moved to dependencies.
 
-已完成，耗时 <duration>，使用 pnpm <version>
+Done in <duration> using pnpm <version>
 ```
 
 ## `vpt print-file package.json`
@@ -173,14 +105,14 @@ devDependencies:
 
 ## `vp add test-vite-plus-package-optional -O`
 
-应将软件包添加为可选依赖
+should add package as optional dependencies
 
 ```
 
 optionalDependencies:
  test-vite-plus-package-optional 1.0.0
 
-完成于 <duration>，使用 pnpm <version>
+Done in <duration> using pnpm <version>
 ```
 
 ## `vpt print-file package.json`
@@ -208,8 +140,9 @@ optionalDependencies:
 
 ## `vp add test-vite-plus-package-optional -- --loglevel=warn`
 
-支持传递参数
+support pass through arguments
 
+```
 ```
 
 ## `vpt print-file package.json`

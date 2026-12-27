@@ -1,6 +1,6 @@
 # core_command_root_dispatch
 
-工作区声明了上游 Vite。只有目标应用声明了匹配的 core 别名。检查位置参数根目录、-C、defaultPackage 和任务分发。
+The workspace declares upstream Vite. Only the target app declares the matching core alias. Check positional roots, -C, defaultPackage, and task dispatch.
 
 ## `vp install --ignore-scripts`
 
@@ -127,7 +127,7 @@ VITE+ - The Unified Toolchain for the Web
 
 ## `vp build .`
 
-**退出代码：** 1
+**Exit code:** 1
 
 ```
 VITE+ - The Unified Toolchain for the Web
@@ -137,10 +137,12 @@ error: Failed to resolve vite command: GenericFailure, Expected @voidzero-dev/vi
 
 ## `vp -C . pack packages/app/src/index.ts`
 
-**退出代码：** 1
-
 ```
 VITE+ - The Unified Toolchain for the Web
 
-error: Failed to resolve pack command: GenericFailure, Expected @voidzero-dev/vite-plus-core@<version>, but found vite@8.2.2 at <workspace>/node_modules/.pnpm/vite@8.2.2/node_modules/vite/package.json. Run `vp migrate` to align the Vite alias, then run `vp install`.
+ℹ entry: packages/app/src/index.ts
+ℹ Build start
+ℹ dist/index.mjs  <size> kB │ gzip: <size> kB
+ℹ 1 files, total: <size> kB
+✔ Build complete in <duration>
 ```

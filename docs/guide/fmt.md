@@ -1,14 +1,14 @@
-# 格式
+# 格式 {#format}
 
 `vp fmt` 和 `vp check` 使用 Vite+ 自带的 Oxfmt 版本。在项目中单独安装 `oxfmt` 不会改变该版本。
 
-## 概述
+## 概述 {#overview}
 
 `vp fmt` 基于 [Oxfmt](https://oxc.rs/docs/guide/usage/formatter.html) 构建，Oxfmt 是 Oxc 的格式化工具。Oxfmt 完全兼容 Prettier，并设计为快速且可直接替代 Prettier。
 
 使用 `vp fmt` 来格式化你的项目，使用 `vp check` 可以一次性完成格式化、lint 和类型检查。
 
-## 用法
+## 用法 {#usage}
 
 ```bash
 vp fmt
@@ -16,7 +16,7 @@ vp fmt --check
 vp fmt . --write
 ```
 
-## 配置
+## 配置 {#configuration}
 
 将格式化配置直接放在根目录 `vite.config.ts` 的 `fmt` 块中，以便将所有配置集中在一处。我们不建议在 Vite+ 中使用 `.oxfmtrc.json`。
 
@@ -48,7 +48,7 @@ export default defineConfig({
 
 ## 从 Prettier 迁移 {#migrating-from-prettier}
 
-使用 `vp migrate`（已有 Vite+ 项目使用 `vp migrate --full`）可执行完整的 Prettier 迁移。它会运行 `vp fmt --migrate=prettier`，删除旧的 Prettier 配置文件，从 `devDependencies` 中移除 `prettier` 和 `prettier-plugin-*`，并重写 `package.json` 脚本。如果不支持当前配置格式或已有自定义 `fmt` 块，则会保留 Prettier。
+使用 `vp migrate`（已有 Vite+ 项目可用 `vp migrate --full`）完整迁移 Prettier。它会运行 `vp fmt --migrate=prettier`、删除旧的 Prettier 配置文件、从 `devDependencies` 移除 `prettier` 及其插件和可共享配置，并重写 `package.json` 中的脚本。如果配置格式不受支持，或已有自定义 `fmt` 块，则会保留 Prettier。
 
 单独运行 `vp fmt --migrate=prettier` 只会转换 Prettier 配置，并将其合并到 `vite.config.ts` 的 `fmt` 块中（如果已有 `fmt` 块，则跳过转换）。请确认设置已合并到 `fmt` 中（如果跳过了转换，请手动合并），再删除旧的 Prettier 配置文件、移除 `prettier` 依赖并重写 `package.json` 脚本。
 

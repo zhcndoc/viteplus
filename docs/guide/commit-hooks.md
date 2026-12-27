@@ -1,8 +1,8 @@
-# 提交钩子
+# 提交钩子 {#commit-hooks}
 
 使用 `vp hooks` 管理 Git 钩子分发器，使用 `vp config` 进行项目设置（钩子 + 代理集成），并使用 `vp staged` 检查暂存文件。
 
-## 概述
+## 概述 {#overview}
 
 Vite+ 支持提交钩子和暂存文件检查，无需额外工具。
 
@@ -14,7 +14,7 @@ Vite+ 支持提交钩子和暂存文件检查，无需额外工具。
 
 如果使用 [`vp create`](/guide/create) 或 [`vp migrate`](/guide/migrate)，Vite+ 会提示你自动为项目完成设置。当 `prepare` 和 `postinstall` 都没有运行 `vp config` 时，Vite+ 会在私有 Yarn 2+ 项目的 `postinstall` 中添加 `vp config || true`，其他项目则在 `prepare` 中添加 `vp config`。
 
-### 快速开始
+### 快速开始 {#quick-start}
 
 ```bash
 # Install or refresh the dispatcher
@@ -30,7 +30,7 @@ vp hooks disable
 vp hooks enable
 ```
 
-## 命令
+## 命令 {#commands}
 
 ### `vp hooks`
 
@@ -78,9 +78,14 @@ vp config --no-agent
 
 如果 `core.hooksPath` 指向其他钩子目录，`vp config` 会跳过调度器安装，以保留现有设置。运行 `vp hooks status` 检查当前配置。
 
-从 Husky 迁移后，已有克隆的本地 `core.hooksPath` 可能仍为 `.husky` 或 `.husky/_`。只有在旧目录不存在或为空、未留下任何 Husky 钩子文件、Vite+ 钩子目录中有钩子脚本，且仓库及上级包的清单均不再声明 Husky 依赖、配置或脚本时，`vp config` 和 `vp hooks enable` 才会自动替换这一过时设置。
+从 Husky 迁移后，已有克隆的本地 `core.hooksPath` 可能仍指向 `.husky` 或 `.husky/_`。满足以下所有条件时，`vp config` 和 `vp hooks enable` 会自动替换这一过时设置：
 
-如果旧文件仍在，两条命令都会保留配置，并报告迁移后的 Vite+ 钩子尚未启用。这也包括拉取迁移提交后已有克隆中残留的、未经修改的 Husky 生成文件。`vp hooks enable --replace-husky` 要求先从 `package.json` 中移除 `husky`（依赖、配置和脚本），且 `.vite-hooks/` 下至少有一个受支持的钩子文件，否则会跳过操作，不更改 `core.hooksPath`。满足这些前提条件后，可以显式切换当前克隆：
+- 旧目录已经不存在或为空，或者 `core.hooksPath` 为 `.husky/_`，且该目录中只有 Husky 9.1.3 至 9.1.7 生成的、未被修改的文件。Husky 会在 Git 中忽略这些文件，因此已有克隆拉取迁移提交后仍会保留它们。
+- `.husky/` 中没有其他文件。
+- Vite+ 钩子目录中包含至少一个钩子脚本。
+- 仓库及其父级软件包清单不再声明 Husky 依赖、配置或脚本。
+
+如果还留有其他旧文件，例如钩子脚本、改动过或重命名的 Husky 文件，或更早 Husky 版本生成的文件，这两个命令会保留配置，并提示已迁移的 Vite+ 钩子没有运行。`vp hooks enable --replace-husky` 要求先从 `package.json` 移除 `husky` 的依赖、配置和脚本，并在 `.vite-hooks/` 中至少有一个受支持的钩子文件，否则会跳过处理，保留 `core.hooksPath`。满足这些前置条件后，即可显式切换当前克隆：
 
 ```bash
 vp hooks enable --replace-husky
@@ -90,7 +95,7 @@ vp hooks enable --replace-husky --hooks-dir .custom-hooks
 
 该显式选项会更改 `core.hooksPath` 并保留旧文件。**切换后，旧目录中的钩子将不再运行。**替换提示会说明这一变化。请勿将 `--replace-husky` 添加到 `prepare` 或其他生命周期脚本中，这是仅针对当前克隆的一次性选择。
 
-自动替换和显式替换都会保留全局及工作树作用域的钩子设置，并拒绝不安全的路径。如果注册了多个工作树，就会跳过替换，因为它们共享本地 Git 配置，其他检出目录可能仍在使用 Husky。即使使用 `--replace-husky`，`VP_GIT_HOOKS=0` 和 `HUSKY=0` 等用于禁用钩子的环境变量仍然生效。
+自动替换和显式替换都会保留全局和工作树范围的钩子设置，并拒绝不安全的路径。如果注册了多个工作树，则会跳过替换，因为本地 Git 配置由它们共享，另一个检出副本可能仍在使用 Husky。同一克隆的多个分支也共用此配置。切换后，仍使用 Husky 的分支不会再运行 Husky 钩子，直到该分支的安装流程再次运行 Husky。`VP_GIT_HOOKS=0` 和 `HUSKY=0` 等环境变量禁用设置在使用 `--replace-husky` 时仍然生效。
 
 你还可以设置 `VP_GIT_HOOKS=0`，以禁止从 `prepare` 或 `postinstall` 等生命周期脚本中安装钩子。
 
@@ -136,7 +141,7 @@ git hook run pre-commit                  # run the installed pre-commit hook
 git hook run commit-msg -- /tmp/msg.txt  # run commit-msg against a message file
 ```
 
-## 配置
+## 配置 {#configuration}
 
 在 `vite.config.ts` 的 `staged` 块中定义暂存文件检查：
 
@@ -156,11 +161,11 @@ export default defineConfig({
 
 `vp staged` 会尽可能在不对配置求值的情况下读取字面量命令。对于动态规则，它会运行配置函数，并将任务函数传给 `lint-staged`。两种情况下都会跳过 Vite 插件钩子。如果规则由插件提供，请将其移到导出的 [`staged` 块](/config/staged)中。设置 `VP_SKIP_STATIC_CONFIG=1` 可强制对配置求值，但不会启用插件钩子。
 
-## 在特定环境中禁用钩子
+## 在特定环境中禁用钩子 {#disabling-hooks-in-specific-environments}
 
 已安装的钩子会在每次运行时检查环境，因此你可以按机器或进程禁用它们，而无需卸载任何内容。当提交发生在开发环境之外时（例如通过扁平文件 CMS 或其他进程），这会非常有用。
 
-### 环境变量
+### 环境变量 {#environment-variable}
 
 在运行 `git commit` 的进程环境中设置 `VP_GIT_HOOKS=0`，每个 Vite+ 钩子都会立即退出，而不会运行：
 
@@ -170,7 +175,7 @@ VP_GIT_HOOKS=0 git commit -m "content update"
 
 出于生态系统工具兼容性的考虑，也会以相同方式遵循 `HUSKY=0`。在环境中设置 `VP_GIT_HOOKS=0` 后，当生命周期脚本（例如 `prepare`）运行时，`vp config` / `vp hooks enable` 也不会在该环境中重新安装钩子。
 
-### 初始化脚本
+### 初始化脚本 {#init-script}
 
 在检查环境变量之前，每个钩子都会加载一个初始化脚本（如果存在）：
 
@@ -195,7 +200,7 @@ fi
 
 如果已设置 XDG_CONFIG_HOME 变量，`env` 文件位于 `$XDG_CONFIG_HOME/vite-plus` 中。如果安装在 `<VP_HOME>` 或 `~/.vite-plus` 下，该文件就在相应目录中。
 
-## 移除提交钩子
+## 移除提交钩子 {#removing-commit-hooks}
 
 要在当前克隆中停用 Vite+ 钩子分发器（并阻止 `vp config` 重新安装它）：
 
@@ -219,7 +224,7 @@ vp hooks enable
 
 如果你完全不再希望项目使用钩子（与团队成员共享），还应从 `package.json` 的 `prepare` 或 `postinstall` 脚本中移除 `vp config`。
 
-### 手动等效操作
+### 手动等效操作 {#manual-equivalent}
 
 如果你更愿意手动操作：
 

@@ -1,4 +1,8 @@
+<a id="rfc-vite-migration-command"></a>
+
 # RFC：Vite+ 迁移命令
+
+<a id="background"></a>
 
 ## 背景
 
@@ -18,6 +22,8 @@
 - `vp create` - 在生成代码后使用同一套迁移引擎（见 [code-generator.md](./code-generator.md)）
 - `vp migrate` - 用于迁移现有项目的命令
 
+<a id="goals"></a>
+
 ## 目标
 
 1. **依赖整合**：将独立的 vite、vitest、oxlint、oxfmt 依赖替换为统一的 vite-plus
@@ -25,6 +31,8 @@
 3. **安全**：在应用前预览变更
 4. **智能**：保留自定义配置和用户覆盖项
 5. **面向 Monorepo**：高效迁移多个包
+
+<a id="scope"></a>
 
 ## 范围
 
@@ -44,13 +52,13 @@
 
 **此命令可选迁移的内容**（会提示确认）：
 
-- ✅ **Git hooks**：husky + lint-staged → `vp config` + `vp staged`
+- ✅ **Git hooks**: husky + lint-staged → `vp config` + `vp staged`
   - 将 `prepare: "husky"` 重写为 `prepare: "vp config"`
   - 将 lint-staged 配置迁移到 vite.config.ts 中的 `staged`
   - 使用 `vp staged` 将 `.husky/pre-commit` 替换为 `.vite-hooks/pre-commit`
   - 从 devDependencies 中移除 `husky` 和 `lint-staged`
-- ✅ **ESLint → oxlint**（通过 `@oxlint/migrate`）：将 ESLint flat config 转换为 `.oxlintrc.json`，然后按现有流程合并到 vite.config.ts
-- ✅ **Prettier → oxfmt**（通过 `vp fmt --migrate=prettier`）：将 Prettier 配置转换为 `.oxfmtrc.json`，然后按现有流程合并到 vite.config.ts
+- ✅ **ESLint → oxlint** (via `@oxlint/migrate`): converts ESLint flat config to `.oxlintrc.json`, which is then merged into `vite.config.ts` by the existing flow
+- ✅ **Prettier → oxfmt** (via `vp fmt --migrate=prettier`): converts Prettier config to `.oxfmtrc.json`, which is then merged into `vite.config.ts` by the existing flow
 
 **此命令不会迁移的内容**：
 
@@ -58,6 +66,8 @@
 - ❌ 构建工具变更（webpack/rollup → vite）
 
 这些是**整合迁移**，不是**功能迁移**。
+
+<a id="re-migration"></a>
 
 ### 重新迁移
 
@@ -69,15 +79,21 @@
 
 所有检查都是独立运行的——一个项目可能需要其中一项、几项，或者都不需要。
 
+<a id="command-usage"></a>
+
 ## 命令用法
 
 ```bash
 vp migrate
 ```
 
+<a id="migration-process"></a>
+
 ## 迁移流程
 
 该迁移使用**两阶段架构**：所有用户提示会先一次性收集完毕（阶段 1），然后再无中断地执行全部工作（阶段 2）。这样用户可以在任何变更开始前看到完整计划。
+
+<a id="phase-1-collect-user-decisions"></a>
 
 ### 阶段 1：收集用户决策
 
@@ -138,6 +154,8 @@ VITE+ - 面向 Web 的统一工具链
 - 写入编辑器配置（.vscode/，合并）
 ```
 
+<a id="phase-2-execute-without-prompts"></a>
+
 ### 阶段 2：无提示执行
 
 所有工作会按顺序运行，并显示 spinner 反馈——不再进行任何用户交互：
@@ -169,7 +187,11 @@ ESLint 注释已替换
 ✔ 迁移完成！
 ```
 
+<a id="migration-rules"></a>
+
 ## 迁移规则
+
+<a id="packagejson-dependencies-overrides"></a>
 
 ### Package.json 依赖与覆盖项
 
@@ -229,7 +251,10 @@ ESLint 注释已替换
 }
 ```
 
-> 迁移会保留现有的 `packageManager` 或 `devEngines.packageManager` 声明。仅依赖锁文件的项目仍保持未固定状态；如果需要精确的软件包管理器要求，请使用 `vp env pin`（参见 [RFC：devEngines 支持](./dev-engines.md)）。
+> Migration preserves an existing `packageManager` or
+> `devEngines.packageManager` declaration. Projects that rely only on a
+> lockfile remain unpinned; use `vp env pin` when an exact package-manager
+> requirement is desired (see [RFC: devEngines Support](./dev-engines.md)).
 
 **迁移后（pnpm，没有现有 `pnpm` 配置）-- `pnpm-workspace.yaml`：**
 
@@ -275,7 +300,7 @@ peerDependencyRules:
 **重要**：
 
 - `overrides.vite` 确保任何依赖于 `vite` 的包都会改为使用 `vite-plus`
-- 对于没有现有配置的 pnpm，`overrides` 和 `peerDependencyRules` 会写入 `pnpm-workspace.yaml`
+- For pnpm without existing config, overrides and peerDependencyRules are written to `pnpm-workspace.yaml`
 - 对于在 `package.json` 中已有 `pnpm` 配置的 pnpm，会尊重现有位置
 - 将 `import from 'vite'` 重写为 `import from 'vite-plus'`
 - 将 `import from 'vite/{name}'` 重写为 `import from 'vite-plus/{name}'`，例如：将 `import from 'vite/module-runner'` 重写为 `import from 'vite-plus/module-runner'`
@@ -289,6 +314,8 @@ peerDependencyRules:
 - `declare module 'vitest'`、`declare module 'vitest/{name}'` 和 `declare module '@vitest/browser*'` 有意**不**重写——`vite-plus/test*` 只是对上游 `vitest*` 的薄封装重导出，因此类型扩展必须指向上游模块标识才能正确合并
 
 **注意**：对于 Yarn，请使用 `resolutions` 而不是 `overrides`。
+
+<a id="oxlint-configuration"></a>
 
 ### Oxlint 配置
 
@@ -329,6 +356,8 @@ export default defineConfig({
 
 > **注意**：如果 `tsconfig.json` 包含 `compilerOptions.baseUrl`，Vite+ 会在启用 `typeAware` 和 `typeCheck` 之前先运行 `vp dlx @andrewbranch/ts5to6 --fixBaseUrl .`。如果该修复失败或被拒绝，Vite+ 会跳过这些选项，因为 oxlint 的 TypeScript 检查器目前还不支持 `baseUrl`。
 
+<a id="oxfmt-configuration"></a>
+
 ### Oxfmt 配置
 
 **迁移前（.oxfmtrc）：**
@@ -361,6 +390,8 @@ export default defineConfig({
   },
 });
 ```
+
+<a id="import-namespace-change-to-vite-plus"></a>
 
 ### import 命名空间改为 vite-plus
 
@@ -416,6 +447,8 @@ export default defineConfig({
   },
 });
 ```
+
+<a id="complete-example"></a>
 
 ### 完整示例
 
@@ -490,11 +523,15 @@ export default defineConfig({
 });
 ```
 
+<a id="monorepo-configuration-migration"></a>
+
 ## 单仓库配置迁移
+
+<a id="for-pnpm"></a>
 
 ### 针对 pnpm
 
-对于 monorepo 项目以及 `package.json` 中没有现有 `pnpm` 配置的独立项目，`overrides` 和 `peerDependencyRules` 会写入 `pnpm-workspace.yaml`。基于 catalog 的项目会复用其现有的受管理/默认 catalog 布局；只有在不存在合适的 catalog 时，迁移才会创建顶层 `catalog`。对于 `package.json` 中已有 `pnpm` 配置的项目，则继续使用 `package.json`。
+For monorepo projects and standalone projects without existing `pnpm` config in `package.json`, overrides and peerDependencyRules are written to `pnpm-workspace.yaml`. Catalog-backed projects reuse their existing managed/default catalog layout; migration creates top-level `catalog` only when no suitable catalog exists. Projects with existing `pnpm` config in `package.json` keep using `package.json`.
 
 `pnpm-workspace.yaml`
 
@@ -512,6 +549,8 @@ peerDependencyRules:
     vitest: '*'
 ```
 
+<a id="for-npm"></a>
+
 ### 针对 npm
 
 `package.json`
@@ -526,6 +565,8 @@ peerDependencyRules:
   }
 }
 ```
+
+<a id="for-yarn-4100-need-catalog-support"></a>
 
 ### 针对 yarn 4.10.0+（需要 catalog 支持）
 
@@ -546,9 +587,13 @@ catalog:
 }
 ```
 
+<a id="for-yarn-v1not-supported-yet"></a>
+
 ### 针对 yarn v1（尚不支持）
 
 待办：添加对 yarn v1 的支持
+
+<a id="success-criteria"></a>
 
 ## 成功标准
 
@@ -564,6 +609,8 @@ catalog:
 8. ✅ 高效处理单仓库迁移
 9. ✅ 安全且透明地说明所做的更改
 
+<a id="bunx-script-rewriting"></a>
+
 ## Bunx 脚本重写
 
 常规脚本规则会将 `vite`、`vitest`、`oxlint`、`oxfmt`、`tsdown`
@@ -577,9 +624,13 @@ catalog:
 迁移运行时，也适用相同的行为。像
 `portless --tailscale run bunx --bun vite` 这样的嵌套启动器形式也会被处理。其他包执行器保持不变，可另行处理。
 
+<a id="post-migration-formatting"></a>
+
 ## 迁移后格式化
 
 在成功安装后，迁移仅对迁移过程中更改的文件运行格式化工具，排除在 Git 工作区中已经处于脏状态的路径。Oxfmt 会选择受支持的格式。这会格式化清单、生成的配置和重写后的源代码，而不会在大型项目中重新格式化无关文件。非 Git 项目会保留全项目格式化。仍然使用 Prettier 的项目不会自动格式化。
+
+<a id="eslint-migration"></a>
 
 ## ESLint 迁移
 
@@ -594,7 +645,7 @@ catalog:
 3. 删除 ESLint 配置文件
 4. 从 `devDependencies` 中移除 `eslint`
 5. 将 `package.json` 中的 `eslint` 脚本重写为 `vp lint`，并去除仅限 ESLint 的标志
-6. 重写 lint-staged 配置中的 `eslint` 引用（包括 `package.json` 的 `lint-staged` 字段以及独立配置文件，如 `.lintstagedrc.json`）
+6. Rewrite `eslint` references in lint-staged configs (package.json `lint-staged` field and standalone config files like `.lintstagedrc.json`)
 7. 现有的迁移流程会拾取 `.oxlintrc.json` 并将其合并到 `vite.config.ts` 中
 
 **脚本重写**（由 [brush-parser](https://github.com/reubeno/brush) 提供 shell AST 解析支持）：
@@ -632,9 +683,11 @@ catalog:
 - 失败是非阻塞的——会警告并继续执行剩余迁移
 - 可重复运行：如果用户一开始拒绝，再次运行 `vp migrate` 时仍会提供 eslint 迁移选项
 
+<a id="prettier-migration"></a>
+
 ## Prettier 迁移
 
-当检测到 Prettier 配置文件（`.prettierrc*`、`prettier.config.*`，或 `package.json` 中的 `"prettier"` 键）以及 `prettier` 依赖时，`vp migrate` 会提供使用 `vp fmt --migrate=prettier` 将 Prettier 配置转换为 oxfmt 的选项。
+When a Prettier configuration file (`.prettierrc*`, `prettier.config.*`, or `"prettier"` key in package.json) and `prettier` dependency are detected, `vp migrate` offers to convert the Prettier configuration to oxfmt using `vp fmt --migrate=prettier`.
 
 **流程**：Prettier → oxfmt（通过 `vp fmt --migrate=prettier`）→ vite+（现有合并流程）
 
@@ -643,7 +696,7 @@ catalog:
 1. 运行 `vp fmt --migrate=prettier`，从 Prettier 配置生成 `.oxfmtrc.json`（如果存在独立配置文件，而不是 `package.json#prettier`）
 2. 删除所有 Prettier 配置文件（`.prettierrc*`、`prettier.config.*`）
 3. 如果存在，则从 package.json 中移除 `"prettier"` 键
-4. 从 `devDependencies`/`dependencies` 中移除 `prettier` 和 `prettier-plugin-*`
+4. 从 `devDependencies` 移除 `prettier`、插件、可共享配置和 `@types/prettier`，除非项目文件仍然导入它们，或导入 Prettier 并可以按名称加载它们。工作区包如果加载与根目录相同的共享配置文件，则从中移除 `"prettier"`，除非代码仍需读取该配置
 5. 将 `package.json` 中的 `prettier` 脚本重写为 `vp fmt`，并去除仅限 Prettier 的标志
 6. 重写 lint-staged 配置中的 `prettier` 引用
 7. 如果存在 `.prettierignore`，则发出警告（Oxfmt 支持它，但推荐使用 `ignorePatterns`）
@@ -682,6 +735,8 @@ catalog:
 - 失败是非阻塞的——会警告并继续执行剩余迁移
 - 可重复运行：如果用户一开始拒绝，再次运行 `vp migrate` 时仍会提供 prettier 迁移选项
 
+<a id="tsconfigjson-cleanup"></a>
+
 ## tsconfig.json 清理
 
 在迁移过程中，`vp migrate` 会扫描项目目录中所有 `tsconfig*.json` 文件（非递归），并移除会导致 lint 错误的已弃用选项。
@@ -697,13 +752,19 @@ catalog:
 - 扫描所有 `tsconfig*.json` 变体（例如 `tsconfig.json`、`tsconfig.app.json`、`tsconfig.node.json`）
 - 作为配置重写阶段的一部分自动运行——无需用户提示
 
+<a id="references"></a>
+
 ## 参考资料
+
+<a id="code-transformation"></a>
 
 ### 代码转换
 
 - [ast-grep](https://ast-grep.github.io/) - 结构化搜索与替换工具
 - [Turborepo Codemods](https://turborepo.com/docs/reference/turbo-codemod) - 类似的迁移方法
 - [jscodeshift](https://github.com/facebook/jscodeshift) - 替代性的 AST 转换工具
+
+<a id="tools"></a>
 
 ### 工具
 
@@ -712,6 +773,8 @@ catalog:
 - [brush-parser](https://github.com/reubeno/brush) - 用于脚本重写的 Shell AST 解析器（Rust）
 - [@clack/prompts](https://www.npmjs.com/package/@clack/prompts) - 美观的 CLI 提示
 - [typescript](https://www.typescriptlang.org/) - 用于解析 TypeScript 配置
+
+<a id="inspiration"></a>
 
 ### 灵感来源
 

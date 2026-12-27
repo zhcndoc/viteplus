@@ -1,14 +1,24 @@
+<a id="rfc-windows-trampoline-exe-for-shims"></a>
+
 # RFC：用于 Shims 的 Windows 跳板 `.exe`
+
+<a id="status"></a>
 
 ## 状态
 
 已实现。
 
+<a id="summary"></a>
+
 ## 摘要
 
 将所有 shim 工具（`vp`、`node`、`npm`、`npx`、`vpx`、`vpr` 以及全局安装的软件包二进制文件）的 Windows `.cmd` 包装器脚本替换为轻量级的跳板 `.exe` 二进制文件。这消除了用户按下 Ctrl+C 时出现的 `Terminate batch job (Y/N)?` 提示，并提供与直接调用 `.exe` 相同的干净信号行为。
 
+<a id="motivation"></a>
+
 ## 动机
+
+<a id="the-problem"></a>
 
 ### 问题
 
@@ -36,6 +46,8 @@ Terminate batch job (Y/N)?
 - 与 Unix 行为不同，Unix 中 Ctrl+C 会干净地终止进程
 - 无法在批处理文件内部被抑制
 
+<a id="confirmed-behavior"></a>
+
 ### 已确认的行为
 
 如 [issue #835](https://github.com/voidzero-dev/vite-plus/issues/835) 所示：
@@ -45,6 +57,8 @@ Terminate batch job (Y/N)?
 3. 运行 `npm.cmd run dev` 时会显示该提示；运行 `npm.ps1 run dev` 时不会
 4. 当 `.cmd` 包装器相互链式调用时（例如 `vp.cmd` → `npm.cmd`），该提示可能出现多次
 
+<a id="why-ps1-scripts-are-not-sufficient"></a>
+
 ### 为什么 `.ps1` 脚本不够用
 
 PowerShell `.ps1` 脚本可以避免 Ctrl+C 问题，但有关键限制：
@@ -53,9 +67,13 @@ PowerShell `.ps1` 脚本可以避免 Ctrl+C 问题，但有关键限制：
 - 只能在 PowerShell 中工作，不能在 `cmd.exe`、Git Bash 或其他 shell 中工作
 - 不能作为通用 shim 使用
 
+<a id="architecture"></a>
+
 ## 架构
 
 本 RFC 使用[目录布局 RFC](./directory-layout.md)中的 `<BIN>`、`<DATA>` 和 `<CACHE>` 根目录。
+
+<a id="unix-symlink-based-unchanged"></a>
 
 ### Unix（基于符号链接——不变）
 
@@ -70,6 +88,8 @@ PowerShell `.ps1` 脚本可以避免 Ctrl+C 问题，但有关键限制：
 ├── vpx      → <DATA>/current/bin/vp     (symlink)
 └── vpr      → <DATA>/current/bin/vp     (symlink)
 ```
+
+<a id="windows-trampoline-exe-files"></a>
 
 ### Windows（跳板 `.exe` 文件）
 
@@ -112,7 +132,11 @@ cache=C:\Tools\vite-plus\cache
 
 **注意**：通过 `npm install -g` 安装的包仍然使用 `.cmd` 包装器，因为它们缺少 `PackageMetadata`，并且需要直接指向 npm 生成的脚本。
 
+<a id="implementation"></a>
+
 ## 实现
+
+<a id="crate-structure"></a>
 
 ### Crate 结构
 
@@ -134,6 +158,8 @@ Vite+ 会为每个工具复制一份 shim。为了让每个副本保持小巧，
 cargo build --release -p vp_trampoline
 ```
 
+<a id="trampoline-binary"></a>
+
 ### 跳板二进制文件
 
 跳板程序没有 Cargo 依赖。它使用 `extern "system"` 声明所需的 KERNEL32 中的 Win32 函数。诊断信息使用 `WriteFile` 和一个小型十进制格式化器。
@@ -146,11 +172,14 @@ cargo build --release -p vp_trampoline
 4. 子命令行以 `"<DATA>\current\bin\vp.exe"` 开始。代码会将原始的 `GetCommandLineW` 文本追加到程序参数之后。它使用 MSVC 的 `argv[0]` 规则。引号会开始或结束引用模式。反斜杠不会转义字符。这样可以保留调用方传入的完整 UTF-16 参数文本。
 5. `SetConsoleCtrlHandler` 安装一个忽略 Ctrl+C 和 Ctrl+Break 的处理器。子进程会处理这些事件。
 6. `CreateProcessW` 使用继承的句柄和启动信息启动子进程。负载和 sidecar 路径使用相同的扩展长度规范化。如果父进程重定向标准 I/O，代码会使标准句柄可继承。它会在 `CreateProcessW` 之前执行此操作，与 uv-trampoline 和 distlib 的做法一致。
-7. `WaitForSingleObject` 等待子进程。`GetExitCodeProcess` 读取其退出码。`ExitProcess` 原样返回该退出码。
+7. `AssignProcessToJobObject` 会将子进程绑定到跳板进程，使两者一同结束。参阅[终止进程](#termination)。
+8. `WaitForSingleObject` 等待子进程。`GetExitCodeProcess` 读取其退出码。`ExitProcess` 原样返回该退出码。
 
 对于关键的启动失败，跳板会报告失败的操作和适用的路径。如果 Windows 提供了错误代码，它也会包含该错误代码。如果缺少 `vp.exe`，它会提示用户重新安装 Vite+ 或运行 `vp env setup`。
 
 非 Windows 实现使用 `std::process::Command`。可移植测试使用相同的 sidecar 解析器。Unix shims 是符号链接，不使用此二进制文件。解析器会拒绝缺失、格式错误和未版本化的 sidecar。它不会根据目录路径推断布局。
+
+<a id="windows-release-runtime"></a>
 
 ### Windows 发布版运行时
 
@@ -163,6 +192,8 @@ cargo build --release -p vp_trampoline
 - **panic 处理。** 发生 panic 或分配失败时，shim 会在不分配内存的情况下写入固定消息，并以状态码 1 退出。普通启动错误保留详细的诊断信息。
 
 此运行时要求使用 `panic = "abort"` 和动态 MSVC C 运行时（CRT）。测试、默认调试构建和静态 CRT 构建使用 `std`。
+
+<a id="environment-variables"></a>
 
 ### 环境变量
 
@@ -178,6 +209,8 @@ sidecar 控制由 `vp.exe` 继承的目录环境：
 | `VP_SHIM_TOOL`           | 工具 shim，`vp` 除外   | 选择用于 shim 分派的指定工具                     |
 | `VP_PATH_INJECTED_TOOLS` | 工具 shim               | 保留已经注入 PATH 的工具                         |
 
+<a id="ctrlc-handling"></a>
+
 ### Ctrl+C 处理
 
 trampoline 安装一个返回 `TRUE`（1）的控制台控制处理器：
@@ -189,6 +222,27 @@ trampoline 安装一个返回 `TRUE`（1）的控制台控制处理器：
 5. trampoline 检测到子进程退出并传播其退出码
 
 **不会出现 “Terminate batch job?” 提示**，因为这里没有使用批处理文件。
+
+<a id="termination"></a>
+
+### 终止进程
+
+进程管理器只会停止自身启动的进程。Windows 不会停止该进程的子进程，因此如果不做额外处理，`vp.exe` 和工具会继续运行（[#4170](https://github.com/voidzero-dev/vite-plus/issues/4170)）。
+
+跳板进程和 `vp.exe` 都会将各自的直接子进程放入一个[作业对象](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)，并持有唯一的句柄。进程结束时，即使是通过 `TerminateProcess` 终止，Windows 也会关闭该句柄。作业对象有两项限制：
+
+- `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 会在关闭句柄时结束子进程。跳板进程结束会结束 `vp.exe`，而 `vp.exe` 结束会终止工具。
+- `JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK` 允许子进程自行启动的进程留在作业对象之外。`vp implode` 的辅助程序、后台更新检查以及工具启动的守护进程，可以在命令结束后继续运行。
+
+[uv](https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-windows/src/job.rs#L127-L128) 和 Node.js 使用的 [libuv](https://github.com/libuv/libuv/blob/v1.52.1/src/win/process.c#L92-L96) 设置了相同的限制。Windows 如果拒绝创建作业，命令会继续运行，不依赖作业对象。
+
+`vp.exe` 会在工具 Shim 以及通过 Node.js 运行的命令（例如 `vp dev`）中采用这种处理。软件包管理命令（例如 `vp install`）、带 `--node` 或 `--package-manager` 的 `vp env exec`，以及打包后的 `vp sync-versions` 不使用这种处理。
+
+工具会立即终止，类似 Unix 上的 `SIGKILL`，因此无法自行清理。工具稍晚于启动进程结束，所以端口可能还会被短暂占用。
+
+Ctrl+C 和关闭控制台窗口不依赖此作业对象。两个进程都会忽略 Ctrl+C。关闭窗口时，控制台宿主会[先通知最新的进程](https://github.com/microsoft/terminal/blob/v1.24.10921.0/src/server/ProcessList.cpp#L214-L216)，并给它留出结束时间，以便工具能在启动器结束前清理资源。
+
+<a id="integration-with-shim-detection"></a>
 
 ### 与 Shim 检测的集成
 
@@ -205,6 +259,8 @@ Trampoline (node.exe + node.shim)
     → 解析 Node.js 版本，执行真实的 node
 ```
 
+<a id="running-exe-overwrite"></a>
+
 ### 运行中的 exe 覆盖
 
 当通过 trampoline（`<BIN>/vp.exe`）调用 `vp env setup --refresh` 时，trampoline 仍在运行。Windows 不允许覆盖正在运行的 `.exe`。解决方案：
@@ -212,6 +268,8 @@ Trampoline (node.exe + node.shim)
 1. 将现有的 `vp.exe` 重命名为 `vp.exe.<unix_timestamp>.old`
 2. 将新的 trampoline 复制为 `vp.exe`
 3. 尽力清理 bin 目录中所有 `*.old` 文件
+
+<a id="upgrade-refresh"></a>
 
 ### 升级刷新
 
@@ -223,6 +281,8 @@ Trampoline (node.exe + node.shim)
 通过 npm 拦截安装的包 shims（`source: Npm`）使用的是 `.cmd` 包装器，而不是 trampoline `.exe` 文件，因此不受此刷新影响。
 
 此外，重新安装全局包（`vp install -g <pkg>`）时总会重新复制当前 trampoline，因此即使没有完整升级，shim 也能保持最新。
+
+<a id="distribution"></a>
 
 ### 分发
 
@@ -247,6 +307,8 @@ trampoline 二进制文件（`vp-shim.exe`）与 `vp.exe` 一起分发：
 
 - `install.ps1` 会回退为创建 `.cmd` + shell 脚本包装器
 - 会移除较新安装中残留的 trampoline `.exe` shims（在 Windows PATH 上，`.exe` 优先于 `.cmd`）
+
+<a id="comparison-with-other-windows-launchers"></a>
 
 ## 与其他 Windows 启动器的比较
 
@@ -278,31 +340,41 @@ trampoline 二进制文件（`vp-shim.exe`）与 `vp.exe` 一起分发：
 [scoop-profile]: https://github.com/ScoopInstaller/Shim/blob/eb3dbfa234af6d6771958327237a7405cc76883a/rust/Cargo.toml
 [pnpm]: https://github.com/pnpm/pnpm/blob/2e89d8e18d36461a6f660321b2eabe14a56f8a46/pnpm/crates/cli/src/shim_dispatch/native_shim.rs#L1-L8
 
+<a id="alternatives-considered"></a>
+
 ## 备选方案
+
+<a id="_1-ntfs-hardlinks-rejected"></a>
 
 ### 1. NTFS 硬链接（已拒绝）
 
 当 `vp upgrade` 切换 `current` 后，指向特定版本 `vp.exe` 的硬链接仍指向旧文件。如果仅对跳板程序模板建立硬链接，`<BIN>` 和 `<DATA>` 位于不同卷时仍需要回退到复制文件。
 
+<a id="_2-windows-symbolic-links-rejected"></a>
+
 ### 2. Windows 符号链接（已拒绝）
 
 需要管理员权限或开发者模式。对所有用户都不可靠。
+
+<a id="_3-powershell-ps1-scripts-rejected"></a>
 
 ### 3. PowerShell `.ps1` 脚本（已拒绝）
 
 `where.exe` 和 `which` 无法找到 `.ps1` 文件。只在 PowerShell 中可用。
 
+<a id="_4-copy-vpexe-as-each-shim-rejected"></a>
+
 ### 4. 将 `vp.exe` 复制为每个 shim（已拒绝）
 
 每个副本需要数 MB。跳板程序每个副本只需 14 KiB。
+
+<a id="_5-windows-crate-for-ffi-rejected"></a>
 
 ### 5. 用 `windows` crate 做 FFI（已拒绝）
 
 shim 已声明所需的 Win32 函数，包括 `SetConsoleCtrlHandler`。保留这些声明可以避免新增 Cargo 依赖。
 
-<a id="size-measurements"></a>
-
-## 大小测量
+## Size Measurements
 
 [#3896](https://github.com/voidzero-dev/vite-plus/pull/3896) 移除了单独重新编译标准库的 nightly 构建。我们比较了[调整后的 Win32 启动器](https://github.com/voidzero-dev/vite-plus/tree/078d574f88ad3b6e4cabeedbdc714979e30cfbba/crates/vp_trampoline)的五种构建，它们都使用相同的配套文件解析器和启动诊断。我们使用稳定版 Rust 1.100.1、LLD 和[工作区发布设置](../Cargo.toml)交叉编译到 Windows MSVC 目标。每个大小都是打包前单个未压缩 `vp-shim.exe` 的长度。
 
@@ -322,10 +394,13 @@ CI 会[检查 `vp-shim.exe` 的大小](../.github/scripts/check-trampoline-size.
 
 较早的 x64 实现使用 `std::process::Command` 时为 221,696 字节，使用原始 Win32 调用和固定目录布局时为 105,984 字节。这些版本的启动行为有所不同。
 
+<a id="remaining-options"></a>
+
 ### 剩余选项
 
-- 尝试[像 uv 一样将子进程分配给作业对象](https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/crates/uv-trampoline/src/bounce.rs#L395-L445)。使用 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 时，当作业的最后一个句柄关闭，Windows 会停止子进程。
 - 提交可复现构建的跳板程序二进制文件。uv 使用 `/Brepro` 构建，并[在 CI 中逐字节比较二进制文件](https://github.com/astral-sh/uv/blob/6e3fabd5a85bd9b977fcc6a13ca1ccd61e37ffcc/.github/workflows/test-windows-trampolines.yml#L55-L60)。这样在代码审查时就能看到随项目分发的二进制文件发生了哪些变化。
+
+<a id="references"></a>
 
 ## 参考
 

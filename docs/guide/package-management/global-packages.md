@@ -1,4 +1,4 @@
-# 全局软件包
+# 全局软件包 {#global-packages}
 
 全局软件包操作需要[全局 CLI](/guide/global-cli)。使用 `-g` 可独立于项目依赖管理工具：
 
@@ -11,7 +11,7 @@ vp list -g
 vp outdated -g
 ```
 
-## 存储、Node.js 与 npm {#storage-node-js-and-npm}
+## Storage, Node.js, and npm
 
 Vite+ 将全局软件包存储在解析后的数据目录下的 `packages/` 中，而不是底层包管理器的全局安装目录。
 
@@ -19,7 +19,7 @@ Vite+ 将全局软件包存储在解析后的数据目录下的 `packages/` 中�
 
 1. `--node`，只有 `install` 和 `add` 接受该选项
 2. 通过 `vp env use` 设置的版本
-3. 通过 `vp env default` 设置的版本
+3. 用 `vp env default` 设置的版本，`system` 除外
 4. 最新的 LTS 版本
 
 这些命令通过 npm 查找和安装软件包，按以下优先级选择 npm 版本：
@@ -70,7 +70,7 @@ allow-scripts=@opencode/cli,esbuild
 
 npm 12 还会拒绝从 Git 仓库或远程 URL 安装。要允许安装命令行中指定的软件包，请在用户级 `.npmrc` 文件中设置 `allow-git=root` 或 `allow-remote=root`。
 
-## 更新软件包
+## 更新软件包 {#updating-packages}
 
 更新会保留安装时记录的版本规格。使用 `some-pkg@nightly` 安装的软件包会更新到该标签的最新版本；版本范围则会继续限制更新范围。
 
@@ -80,7 +80,7 @@ vp update -g some-pkg@latest
 vp update -g --latest
 ```
 
-使用 `--latest` 后，后续更新会跟随 latest 标签，而不是原标签或版本范围。
+With --latest, future updates follow the latest tag instead of the original tag or version range.
 
 `vp update -g` 会跳过从本地文件夹、tar 包、Git 或 URL 安装的包，`vp outdated -g` 也不会列出它们。要更新此类包，请再次传入其来源：
 

@@ -55,9 +55,7 @@ Global CLI 是一个独立的 `vp` 二进制文件，用于机器级运行时和
 
 安装 Global CLI 并不要求你采用项目本地软件包。如果你只需要运行时管理、软件包管理和任务运行器，也可以仅将其用于这些功能。
 
-<a id="install"></a>
-
-## 安装
+## 安装 {#install}
 
 ::: code-group
 
@@ -115,7 +113,7 @@ Vite+ 安装器（`vp-setup.exe`、`install.ps1` 和 `install.sh`）以及 CLI �
 
 #### `VP_SETUP_NODE_VERSION`
 
-- **用途**：选择用于安装全局 CLI JavaScript 依赖的 Node.js 版本。`setup-vp` 等 CI 集成会设置此变量，以复用项目运行时。
+- **Purpose**: Select the Node.js version used to install the global CLI's JavaScript dependencies. CI integrations such as [`setup-vp`](/guide/ci#node-js-during-installation) set this variable to reuse the project's runtime.
 - **值**：确切版本、版本范围或别名，例如 `22.23.1`、`22`、`^22.18.0`、`lts` 或 `latest`。安装器会将其解析为一个确切版本。
 - **默认值**：未设置或为空。在系统优先模式下，[Homebrew 设置流程](/guide/homebrew#first-use)优先使用兼容的系统 Node.js。其他情况下，安装器使用内嵌版本。项目文件、`VP_NODE_VERSION`、会话覆盖设置和用户级默认值都不会影响此选择。
 - **兼容性**：解析后的版本必须同时满足全局 CLI 和固定版本 `pnpm` 的 Node.js 要求。否则安装器会使用嵌入的默认版本。值无效或无法解析时会报错。
@@ -129,7 +127,7 @@ Vite+ 安装器（`vp-setup.exe`、`install.ps1` 和 `install.sh`）以及 CLI �
 
 `setup-vp` 会自动管理此文件。请使用它的 Node.js 输入配置 CI 作业。
 
-#### `VP_SETUP_SKIP_INSTALL_LOCKFILE` {#vp-setup-skip-install-lockfile}
+#### `VP_SETUP_SKIP_INSTALL_LOCKFILE`
 
 安装全局 CLI 或运行 `vp upgrade` 时遇到 lockfile 错误，可将此变量设为 `1` 进行恢复。未设置、为空或其他值时，仍会启用已发布的安装 lockfile。
 
@@ -279,11 +277,11 @@ registry=https://npm.corp.example/repository/npm/
 - **默认值**：无
 - **详情**：[Global `vp` 预览版](/guide/upgrade#global-vp-preview)
 
-#### 开发变量
+#### 开发变量 {#development-variables}
 
 开发 Vite+ 本身时，使用 `VP_LOCAL_TGZ` 和 `VP_LOCAL_BINARY` 提供本地的 `vite-plus.tgz` 及 `vp` 二进制文件。在不能访问公共互联网的生产环境中安装时，请[使用私有镜像](#install-from-private-mirrors)。
 
-### 运行时变量
+### 运行时变量 {#runtime-variables}
 
 这些变量用于配置已安装的 Vite+ CLI。`VP_HOME`（上文所述）在运行时同样适用。
 
@@ -313,6 +311,13 @@ registry=https://npm.corp.example/repository/npm/
   ```bash
   VP_PACKAGE_MANAGER=pnpm@10.18.0 vp install
   ```
+
+#### `VP_USE_PROJECT_VITE`
+
+- **用途**：允许 `vp dev`、`vp build` 和 `vp preview` 运行覆盖捆绑版本的上游 Vite
+- **值**：`1`
+- **默认值**：无（这些命令会拒绝使用上游 Vite）
+- **详情**：[使用上游 Vite 测试](/guide/ci#testing-with-upstream-vite)
 
 #### `VP_NODE_SKIP_SIGNATURE_VERIFY`
 
@@ -344,7 +349,7 @@ registry=https://npm.corp.example/repository/npm/
 #### `VP_BYPASS`
 
 - **用途**：绕过 Vite+ shim 并使用系统工具
-- **值**：设置此变量（包括将其设置为空字符串）会启用绕过模式。其值是一个类似 `PATH` 的附加目录列表，用于从搜索中排除这些目录。Vite+ bin 目录和 Vite+ shim 会自动跳过
+- **值**：设置此变量即可启用绕过模式，即使值为空字符串也可以。其值是采用 `PATH` 格式的目录列表，搜索时会排除这些附加目录。Vite+ 的二进制文件目录和 Shim 会自动跳过。`PATH` 上的另一个版本管理器没有选中版本时，可能会再次运行 Vite+ Shim。此时 Shim 会跳过该管理器，或失败并指出要排除的目录。
 - **默认值**：未设置
 - **示例**：
   ```bash
@@ -352,11 +357,11 @@ registry=https://npm.corp.example/repository/npm/
   VP_BYPASS=/usr/local/bin node -v
   ```
 
-#### 内部变量
+#### 内部变量 {#internal-variables}
 
 Vite+ 会在 shim 分派和 shell 集成期间设置其他 `VP_*` 变量（递归保护、活动版本记录、包装器标志）；不要手动设置这些变量。
 
-### 子进程变量
+### 子进程变量 {#child-process-variables}
 
 Vite+ 会为它启动的工具设置以下变量。
 
@@ -370,7 +375,7 @@ Vite+ 会为它启动的工具设置以下变量。
 
 包管理器可以替换 `npm_config_user_agent` 而不影响 `VP_USER_AGENT`。`node`、`npm` 和 `npx` 等工具 shim 会保留继承的值，不会自行创建。
 
-### TLS／CA 配置
+### TLS／CA 配置 {#tlsca-configuration}
 
 关于 `vp` 在各平台使用的信任存储，参见 [TLS 和 CA 证书](/guide/tls)。
 
@@ -399,7 +404,7 @@ Vite+ 会为它启动的工具设置以下变量。
   VP_INSECURE_TLS=1 vp env install 22
   ```
 
-### 日志和调试
+### 日志和调试 {#logging-and-debugging}
 
 #### `VP_LOG`
 
@@ -421,7 +426,7 @@ Vite+ 会为它启动的工具设置以下变量。
   VP_DEBUG_SHIM=1 node -v
   ```
 
-### 标准环境变量
+### 标准环境变量 {#standard-environment-variables}
 
 Vite+ 还遵循以下标准环境变量：
 
@@ -443,9 +448,9 @@ For a custom `XDG_CONFIG_HOME`, use the absolute path to `<XDG_CONFIG_HOME>/vite
 
 请使用 Nushell 0.112.1 或更高版本。在 Nushell 中，自定义命令或别名可以与内置命令同名，例如 `def update []`。Nushell 会在读取自身配置后再读取 Vite+ 的 `env.nu`。因此，`env.nu` 必须使用 [ `%` sigil](https://www.nushell.sh/lang-guide/chapters/custom_commands.html#calling-custom-commands) 调用内置命令，该语法由 Nushell 0.112.1 引入。
 
-`vp env setup` 会检查 `PATH` 中的 `nu`。如果 Nushell 版本早于 0.112.1，生成的 `env.nu` 不会使用 sigil。该文件仍可运行，但若自定义命令与某个内置命令同名，Nushell 可能会在启动时以 `nu::parser::extra_positional` 或类似解析错误退出。升级 Nushell 后，请再次运行 `vp env setup`。
+`vp env setup` checks the `nu` on `PATH`. With an earlier Nushell, it writes `env.nu` without the sigil. That `env.nu` still works, but a custom command with the name of a built-in command can stop Nushell at startup with `nu::parser::extra_positional` or a similar parse error. After you upgrade Nushell, run `vp env setup` again.
 
-如果系统中安装了多个 Nushell，请确保运行 `vp env setup` 时 `PATH` 中的 `nu` 与实际启动的版本相同。早于 0.112.1 的 Nushell 无法解析为较新版本生成的 `env.nu`。
+If you have more than one Nushell installation, make sure that the `nu` on `PATH` during `vp env setup` is the Nushell that you start. A Nushell earlier than 0.112.1 cannot parse an `env.nu` that `vp env setup` wrote for a later version.
 
 #### `CI`
 
@@ -462,7 +467,7 @@ For a custom `XDG_CONFIG_HOME`, use the absolute path to `<XDG_CONFIG_HOME>/vite
 - **用途**：用户主目录
 - **效果**：作为现有安装探测（`~/.vite-plus`）和拆分平台默认路径的基础目录
 
-### 优先级
+### 优先级 {#precedence}
 
 1. CLI 标志（最高优先级）
 2. 环境变量
@@ -552,7 +557,7 @@ registry 配置和迁移说明请参见[官方 tap 指南](/guide/homebrew)。
 
 对于无法访问公共互联网的机器，请参见[从私有镜像安装](#install-from-private-mirrors)。
 
-## 不使用本地软件包
+## 不使用本地软件包 {#use-it-without-a-local-package}
 
 全局安装足以支持运行时、软件包管理器和任务运行器工作流：
 
@@ -565,11 +570,11 @@ vp dlx create-vite   # 下载并运行软件包二进制文件
 
 运行现有的 `package.json` 脚本不需要本地 `vite-plus` 依赖。当你希望将前端工具链版本记录在项目的清单和锁文件中时，再添加[项目本地 CLI](/guide/local-cli)。
 
-## 从其他目录运行命令
+## 从其他目录运行命令 {#run-a-command-in-another-directory}
 
 使用 `vp -C <dir> <command>` 从其他工作目录运行任意 `vp` 命令。有关示例和详细信息，请参阅[使用 `-C` 指定软件包](/guide/monorepo#targeting-a-package-with-c)。
 
-## 同时使用两个 CLI
+## 同时使用两个 CLI {#use-both-clis-together}
 
 Global CLI 和项目本地的 `vite-plus` 软件包可以协同工作。你继续使用同一个 `vp` 命令，同时每个项目都可以选择自己的工具链版本。
 
@@ -588,7 +593,7 @@ Global CLI 和项目本地的 `vite-plus` 软件包可以协同工作。你继�
 
 要查看当前项目选择了哪个工具链，请运行 `vp toolchain`。使用 `vp toolchain --global` 检查全局安装。
 
-## 后续步骤
+## 后续步骤 {#next-steps}
 
 - [环境](/guide/env)介绍 Node.js 和软件包管理器的选择、固定、shim 以及托管安装。
 - [软件包管理](/guide/package-management/)介绍 pnpm、npm、Yarn 和 Bun 工作流。

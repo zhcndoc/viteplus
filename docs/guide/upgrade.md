@@ -1,8 +1,8 @@
-# 升级 Vite+
+# 升级 Vite+ {#upgrading-vite}
 
 使用 `vp upgrade` 更新全局 `vp` 二进制文件；如果由 [Homebrew](#homebrew) 管理，则使用 Homebrew 更新。要更新项目中的本地 `vite-plus` 软件包，请参见[更新 Vite+](/guide/upgrade-project)。
 
-## 概述
+## 概述 {#overview}
 
 升级 Vite+ 包含两个部分：
 
@@ -11,7 +11,7 @@
 
 你可以独立升级这两者。
 
-## 查看工具链
+## 查看工具链 {#show-the-toolchain}
 
 运行 `vp toolchain` 以显示当前目录的组件：
 
@@ -41,15 +41,13 @@ vp upgrade <version>              # 安装特定版本
 vp upgrade --registry <registry>  # 使用自定义 npm registry
 ```
 
-<a id="automatic-update-checks"></a>
+### Automatic Update Checks
 
-### 自动检查更新
-
-全局 CLI 会在正常使用终端时于后台检查更新，并将结果缓存 24 小时。发现有更新版本时，它会向 stderr 打印通知，但不会安装该版本。
+全局 CLI 会在终端正常使用期间在后台检查更新，并将结果缓存 24 小时。有较新版本时，会向标准错误打印提示，但不会安装。macOS 和 Linux 上，`vp dev`、`vp preview` 以及 `vp build`、`vp test` 和 `vp pack` 的监视模式都不会检查更新，也不会打印提示。
 
 设置 `VP_NO_UPDATE_CHECK=1` 可禁用这些检查和通知。在 CI 和 Homebrew 安装中，这些检查也会被禁用。
 
-### 将现有安装迁移到拆分目录布局
+### 将现有安装迁移到拆分目录布局 {#move-an-existing-install-to-the-split-directory-layout}
 
 Vite+ 0.3.0 是首个支持拆分目录布局的版本。Vite+ 0.2.x 及更早版本对全新安装和升级使用单根目录布局。
 
@@ -77,7 +75,7 @@ irm https://vite.plus/ps1 | iex
 
 同时从 shell 配置文件或系统环境中移除 `VP_HOME`、`VP_DATA_DIR`、`VP_BIN_DIR` 和 `VP_CACHE_DIR` 的持久化定义。全新安装会使用仍然设置的 `VP_HOME`，或使用一组完整的 `VP_*_DIR` 变量。`VP_HOME` 会选择单根目录布局。如果安装 Vite+ 0.2.x 或更早版本，安装器也会使用此布局。安装器会打印提示。
 
-### 回退
+### 回退 {#rollback}
 
 Vite+ 会保留最近的 **3 个**已安装版本，因此你可以快速回退：
 
@@ -103,7 +101,7 @@ brew upgrade voidzero-dev/vite-plus/vp
 
 要切换到 tap，请按照[迁移步骤](/guide/homebrew#switch-an-existing-installation)操作。
 
-## 预览构建
+## 预览构建 {#preview-builds}
 
 一些 Vite+ 拉取请求会在 npm 发布之前发布临时包用于测试。可将其视为夜间构建或前沿构建：当你需要验证某个特定修复、测试新的上游依赖升级，或在下一个版本发布前确认某项更改时，它们很有用。日常工作中，建议优先使用已发布的 `latest` 版本。
 
@@ -113,11 +111,11 @@ brew upgrade voidzero-dev/vite-plus/vp
 
 你可以在自动更新上游依赖的拉取请求中找到预览构建。示例可在已合并的拉取请求中搜索 [上游依赖更新](https://github.com/voidzero-dev/vite-plus/pulls?q=is%3Apr+is%3Amerged+upgrade+upstream+dependencies)。
 
-预览构建通过拉取请求编号或提交 SHA 来指定。它们不是稳定的版本范围，除非维护者要求，否则你应避免将其保留在长期存在的分支中。
-
-Homebrew 安装请参阅[tap 预览说明](/guide/homebrew#test-a-preview-build)。
+Preview builds are addressed by pull request number or commit SHA. They are not a stable version range, and you should avoid leaving them in long-lived branches unless a maintainer asks you to.
 
 ### 全局 `vp` 预览版 {#global-vp-preview}
+
+For a Homebrew installation, follow the [tap preview instructions](/guide/homebrew#test-a-preview-build).
 
 通过向安装器传递 `VP_PR_VERSION` 来安装全局 CLI 的预览构建。传入拉取请求编号或提交 SHA：
 
@@ -135,6 +133,6 @@ Remove-Item Env:\VP_PR_VERSION
 
 安装器使用 registry bridge 将 ref 解析为 `0.0.0-commit.<sha>` 构建。它会像安装其他版本一样安装此构建。运行 `vp toolchain --global` 以显示当前使用的构建和工具版本。测试完成后，运行 `vp upgrade --force` 以恢复已发布的版本。你也可以在不传入 `VP_PR_VERSION` 的情况下运行安装器。
 
-### 本地 `vite-plus` 预览版
+### 本地 `vite-plus` 预览版 {#local-vite-plus-preview}
 
 如需在项目中使用相同的预览版，请参阅[更新 Vite+](/guide/upgrade-project#preview-builds)。

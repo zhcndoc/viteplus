@@ -1,4 +1,4 @@
-# 迁移规则
+# 迁移规则 {#migration-rules}
 
 This reference describes exactly what `vp migrate` does to a project: how it updates dependencies, rewrites source imports and package scripts, and adjusts package-manager configuration. See the [migration guide](./migrate.md) for the command overview and workflow.
 
@@ -14,9 +14,7 @@ Except for [Before You Migrate](#before-you-migrate), which lists steps you take
 
 迁移具有幂等性：成功迁移后再次运行，不应产生新的差异。
 
-<a id="upgrade-vs-full-setup"></a>
-
-## 升级 vs. 完整设置
+## Upgrade vs. Full Setup
 
 对于已经依赖 `vite-plus` 的项目，`vp migrate` 只执行升级：它会更新依赖和包管理器配置，并完成导入。它不会修改项目设置。
 
@@ -36,7 +34,7 @@ TanStack Router 每次构建都会重新生成 `src/routeTree.gen.ts`。在 mono
 - 如果根目录从 `vite` 导入 `defineConfig`，`vp create` 会保持它不变。要使用 Vite+ 选项，请导出普通对象，或在根目录安装 `vite-plus` 并导入它的 `defineConfig`。
 - 新的根配置块可以覆盖包设置，即使是没有名称的私有包也一样。从应用目录运行检查时，请将 `src/routeTree.gen.ts` 添加到应用的 `ignorePatterns`。从根目录运行检查时，请将包设置移到[根目录覆盖项](./monorepo.md#root-config-with-overrides)，并将相对于工作区的路径添加到根目录的 `ignorePatterns`。
 
-## Oxlint JSON 继承
+## Oxlint JSON 继承 {#oxlint-json-inheritance}
 
 当 `.oxlintrc.json` 或 `.oxlintrc.jsonc` 使用 `extends` 时，`vp migrate` 会根据声明该路径的配置文件解析相对路径。它会创建共享 TypeScript 配置，并通过 `lint.extends` 引入，包括嵌套继承。Oxlint 会遵循现有的合并顺序、规则严重级别和 overrides。迁移后，普通的 `vp lint` 无需 `-c` 标志即可使用这些规则。
 
@@ -50,25 +48,99 @@ JS 插件声明会留在原有配置或 override 中。相对插件路径会在�
 
 生成模块包含源标记。之后再次迁移时会复用这些模块而不覆盖用户修改，因此冲突解决后，保留该配置的使用者仍可迁移。没有匹配源标记的现有模块会被视为冲突。
 
-合并失败或遇到已有 `lint` 配置块时，迁移会在 Vite 配置中记录待处理标记，以便冲突解决后重试单独失败的操作。合并成功后会移除此标记。已完成的工作区合并（包括内联配置）会记录完成标记。修复无法读取的配置后，再运行 `vp migrate` 迁移剩余使用者，并移除不再需要的 JSON 文件。
+合并失败或已有 `lint` 块时，会在 Vite 配置中记录待处理标记，以便解决冲突后单独重试。合并成功后会移除标记。如果已合并的 JSON 文件保留在磁盘上，Vite 配置会记录完成标记。之后有一次运行移除了该文件，也会删除此标记。修复不可读取的配置后，请再次运行 `vp migrate`，以迁移其余使用方并删除不再需要的 JSON 文件。
 
 共享配置导入使用字面路径，因此 Vite 和 TypeScript 可以解析包含 `#` 或 `%` 的文件名。包含 `?` 或实际反斜杠的相对导入路径需要手动迁移：Vite 会将 `?` 视为 query 分隔符，TypeScript 会将反斜杠视为路径分隔符。遇到这些情况时，迁移会保留 JSON 配置并发出警告。
 
 缺失文件、无效 JSON、继承循环、输出文件冲突，以及解析结果与 Vite 配置目录不同的包级插件都会产生警告，并保留原配置。项目或工作区之外的配置、`node_modules` 中的配置、CommonJS Vite 配置，以及已有的 `lint` 配置块都需要手动合并。工作区 JSON 的删除会等到所有迁移结果确定后才执行。保留 JSON 使用者的传递依赖会继续保留，包括所有者已成功迁移的配置。如果无法读取继承关系图，工作区 JSON 文件会保留，其所有者会使用共享模块，因为无法读取的使用者可能引用这些配置。`vp lint` 仍会拒绝 `lint.extends` 中的字符串路径；只有迁移时才会解析路径。
 
+## Oxlint 和 Oxfmt 的 TypeScript 配置 {#oxlint-and-oxfmt-typescript-configs}
+
+`vp lint` 和 `vp fmt` 读取 `vite.config.ts` 中的 `lint` 和 `fmt` 块。它们不读取 `oxlint.config.ts`、`oxfmt.config.ts` 或对应的 `.mts` 变体。`vp migrate` 会保留并导入这些文件：
+
+```ts [vite.config.ts]
+import { defineConfig } from 'vite-plus';
+import type { OxlintConfig } from 'vite-plus/lint';
+
+import oxfmtConfig from './oxfmt.config.js';
+import oxlintConfig from './oxlint.config.js';
+
+const lintConfig: OxlintConfig = oxlintConfig;
+
+export default defineConfig({
+  fmt: oxfmtConfig,
+  lint: {
+    ...lintConfig,
+    options: {
+      typeAware: true,
+      typeCheck: lintConfig.options?.typeAware !== false,
+      ...lintConfig.options,
+    },
+    jsPlugins: [
+      ...(lintConfig.jsPlugins ?? []),
+      { name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' },
+    ],
+    rules: {
+      'vite-plus/prefer-vite-plus-imports': 'error',
+      'vite-plus/vitest-matcher-types': 'error',
+      ...lintConfig.rules,
+    },
+  },
+});
+```
+
+你的设置优先于迁移的默认值。如果 `tsconfig.json` 使用了 `baseUrl`，迁移会省略 `options` 行。
+
+在配置文件中，迁移会用 `satisfies` 与来自 `vite-plus/lint` 或 `vite-plus/fmt` 的类型替换原来从 `oxlint` 或 `oxfmt` 引入的 `defineConfig`，使项目无需再依赖单独的软件包：
+
+```ts [oxlint.config.ts]
+import type { OxlintConfig } from 'vite-plus/lint';
+
+export default {
+  rules: { 'no-console': 'error' },
+} satisfies OxlintConfig;
+```
+
+通过 `-c` 或 `--config` 传入上述文件的脚本、lint-staged 命令和任务会改用 `vite.config.ts`。如果迁移无法更新某条命令，例如路径中含有变量，会发出警告。
+
+如果迁移保留了 lint-staged，例如项目使用了 [Husky](./migrate.md#git-hook-tools)，则保留 lint-staged 命令，以及它们运行的 `oxlint`、`oxfmt` 或 `vitest` 依赖。要切换到 Vite+，请把命令中的 `oxlint` 和 `oxfmt` 分别替换为 `vp lint` 和 `vp fmt`，并传入 `vite.config.ts`。
+
+如果复合项目的配置（例如 `tsconfig.node.json`）列出了 `vite.config.ts`，迁移会将工具配置及其导入的本地文件一并加入清单。
+
+有些项目无法编译这些文件。例如，导入 `../../oxlint.config.ts` 的配置需要 `allowImportingTsExtensions`；设置了 `outDir` 的项目也会拒绝根目录外的文件。这时迁移会保留配置，并发出列出项目和 TypeScript 错误的警告。
+
+如果项目使用 TanStack Router，新的 `fmt` 块也会忽略 `src/routeTree.gen.ts`。
+
+当 `package.json` 未设置 `"type": "module"` 时，Vite 会按 CommonJS 加载 `vite.config.ts`。如果配置必须使用 ES 模块，例如导入的包没有 CommonJS 入口，迁移会创建 `vite.config.mts`，并保留现有 `vite.config.ts` 的名称。
+
+首次迁移会覆盖根目录和每个工作区包。对现有 Vite+ 项目运行 `vp migrate --full` 时，则处理根目录并替换上次迁移生成的默认块。
+
+以下情况下，迁移会保留配置并发出警告：
+
+- `vite.config.ts` 已包含你自己的 `lint` 或 `fmt` 块。
+- `vite.config.ts` 使用 CommonJS，或导出的内容并非迁移可编辑的配置对象。
+- 配置文件没有默认导出。
+- 配置需要 ES 模块，但 Vite 会按 CommonJS 加载现有的 `vite.config.ts`。
+
+如果软件包在 `dependencies`、`optionalDependencies` 或 `peerDependencies` 中列出了 `oxlint` 或 `oxfmt`，则会保留其配置。
+
+同一目录为同一工具保留两份配置时，Oxlint 和 Oxfmt 会报错，例如同时存在 `.oxlintrc.json` 和 `oxlint.config.ts`。首次迁移会检查根目录和每个工作区包，`vp migrate --full` 则会检查根目录。如果发现这样的目录，迁移会在更改项目之前列出文件并停止。请保留其中一份配置，再重新运行命令。
+
 ## 对 Oxlint 和 Oxfmt 配置的引用 {#references-to-oxlint-and-oxfmt-configs}
 
-首次执行 `vp migrate` 时，会将 `.oxlintrc.json(c)` 和 `.oxfmtrc.json(c)` 合并到 `lint` 和 `fmt` 块中。如果没有其他地方引用已合并的配置，迁移会更新 `package.json` 中指定该配置的脚本，然后删除 JSON 文件：
+首次运行 `vp migrate` 会将 `.oxlintrc.json(c)` 和 `.oxfmtrc.json(c)` 分别合并到 `lint` 和 `fmt` 块中。对现有 Vite+ 项目运行 `vp migrate --full` 时，只合并根目录的配置。Vite 配置、`package.json` 脚本、lint-staged 配置或 Git 钩子指定的配置不会合并。如果其他位置没有引用已合并的配置，迁移会更新指定该配置的 `package.json` 脚本，然后删除 JSON 文件：
 
-| 之前          | 之后                                        |
+| 之前                                                                            | 之后                                                               |
 | ----------------------------------------------- | --------------------------------------- |
 | `oxlint -c .oxlintrc.json src`                  | `vp lint src`                           |
 | `oxlint -c ../../.oxlintrc.json`（包内） | `vp lint -c ../../vite.config.ts` |
 | `oxfmt -c packages/app/.oxfmtrc.json`（根目录） | `vp fmt -c packages/app/vite.config.ts` |
 
-如果其他文件或脚本引用了已合并的配置，例如 CI 工作流、`prelint` 脚本或它的 Node.js 辅助程序、自定义 Oxlint 配置，迁移就会保留 JSON 文件及指定该文件的 `-c` 选项，并列出使用它的文件。这些文件或脚本可能在工具读取 JSON 前向其中写入新规则。Vite 配置中的 `staged` 和 `run.tasks` 等命令可能在其他目录运行，因此也算作其他用途。迁移会搜索项目目录及脚本指定的文件，所以即使在代码注释中找到匹配项，也会保留文件。项目目录之外的工作流、Git 忽略目录中的其他文件、Markdown 文件和锁文件均不计入。
+如果其他文件或脚本引用了已合并的配置，例如 CI 工作流、`prelint` 脚本或其 Node.js 辅助脚本、自定义 Oxlint 配置，迁移会保留 JSON 文件和用于选择该文件的 `-c` 标志，并列出使用方。这类文件或脚本可能在工具读取 JSON 文件之前写入新的规则。Vite 配置中的 `staged` 和 `run.tasks` 等命令也视为其他使用方，因为它们可以在不同目录执行。迁移会查找项目目录及脚本指定的文件，因此代码注释中的匹配也会让迁移保留文件。项目目录之外的工作流、被 Git 忽略的目录中的其他文件、Markdown 文件和锁文件则不在此列。如果某个 `package.json` 脚本选择工作区包自己的配置，例如 `npx oxfmt -c .oxfmtrc.json`，不会因此保留根目录的配置。lint-staged 配置中的相同命令则会，因为 lint-staged 可以在根目录中运行该命令。
 
-不带 `-c` 的命令读取 Vite 配置。如果命令仍指定保留的 JSON 文件，它就看不到之后对 Vite 配置的编辑。请更新列出的文件。确认没有其他配置通过 `extends` 继承它，也没有符号链接指向它之后，再删除 JSON 文件。如果 Vite 配置原本就有 `lint` 或 `fmt` 块，迁移不会合并 JSON 设置，请先手动合并。
+如果 Git 钩子会读取配置但未显式指定配置名，迁移也会保留它。[现有钩子](/guide/migrate#git-hook-tools)仍生效时，钩子、钩子工具配置、lint-staged 或 nano-staged 配置以及它们启动的脚本中的 `oxlint` 或 `oxfmt` 命令，都会自行找到 JSON 文件。
+
+不带 `-c` 的命令会读取 Vite 配置，仍指定保留的 JSON 文件的命令则读不到之后对 Vite 配置的修改。请更新列出的文件。没有其他配置通过 `extends` 引用它、也没有符号链接指向它时，可以删除 JSON 文件。如果 Vite 配置已有 `lint` 或 `fmt` 块，迁移不会合并 JSON 设置，请先手动合并。以后运行 `vp migrate --full` 时，不会再次合并已保留的 JSON 文件。如果文件已修改，命令会提示手动合并。命令通过 Vite 配置中的 `// vp migrate: merged` 注释识别该文件，因此删除文件时也请移除对应注释。
 
 ## Pack 配置 {#pack-configuration}
 
@@ -128,7 +200,7 @@ await build({
 
 如果某个包使用 TypeScript 5 或 6 并选择 `@typescript/native-preview` 构建声明文件，请在升级 Vite+ 时运行 `vp migrate`。迁移能识别 `pack.dts.generator: 'tsgo'` 和较旧的 `dts.tsgo: true` 语法。它会在提供编译器的包中安装 TypeScript 7.1 或更高版本，如果没有发现其他用途，还会移除预览版依赖。Vite+ 会选择其内置声明插件支持的稳定版本，在该稳定版本发布前则选择测试版或候选发布版。迁移报告会显示安装的版本。共享该编译器的包也会获得新的 `tsc` 命令。已经使用 `typescript@7.0` 构建声明文件的项目可以继续使用该版本。
 
-Vite+ 1.10 中的 `vp migrate` 会安装 `typescript@7.1.0-beta`，在 Vite+ 1.11 中则会安装 `typescript@7.1.1-rc`。Vite+ core 不再接受这些预发布版作为对等依赖，因此如果项目将 `vite` 设为 core 的别名，npm 就会拒绝安装。迁移会将各个工作区包中这两个确切的版本升级到稳定版，包括使用其中一个版本并开始采用 Vite+ 的项目。如果根目录的 `overrides.typescript` 条目使用其中一个版本，也会进行相同的升级，因为 npm 会拒绝与直接依赖不同的覆盖项。
+Vite+ 1.10 中的 `vp migrate` 会安装 `typescript@7.1.0-beta`，Vite+ 1.11 则安装 `typescript@7.1.1-rc`。Vite+ 1.12.0 的核心包不接受这些预发行版本作为 peer 依赖，因此对于将 `vite` 设为核心包别名的项目，npm 会拒绝安装。迁移会在每个工作区包中将这两个确切版本升级为稳定版；如果项目采用 Vite+ 前就使用其中一个版本，也会升级。根目录的 `overrides.typescript` 如果设置了这两个版本之一，也会同步升级，因为 npm 不接受与直接依赖不一致的覆盖。
 
 如果有组件需要经典的 TypeScript API，迁移会保留 TypeScript 6 或更早版本。这包括导入该 API 的包、`typescript` 对等依赖范围不含新版本的包或直接依赖，以及使用相同编译器并选择 `generator: 'tsc'` 的配置。此时迁移会将 `generator: 'tsgo'` 改为 `generator: 'tsc'`，用已有编译器构建声明文件，并报告更改。如果其他包已使用无法运行 `tsc` 的 TypeScript 7 构建同一配置，迁移会保持配置和 `@typescript/native-preview` 不变并报告冲突。要在之后使用 `tsgo`，请将 `typescript` 升级到 7.1 或更高版本，再次选择 `generator: 'tsgo'`。
 
@@ -145,7 +217,7 @@ The selected TypeScript version does not support tsgo. Install TypeScript 7.1, o
 请执行与迁移相同的更改：
 
 1. 在 pack 配置中，将 `dts.tsgo: true` 替换为 `dts.generator: 'tsgo'`。
-2. 找到 `vp pack` 加载的 `typescript`，即从已安装的 `@voidzero-dev/vite-plus-core` 解析到的版本。通常它属于工作区根目录。使用 pnpm 时，如果包自行声明了 `vite-plus` 和 `typescript`，就会加载自己的编译器，即使通过 `vp run` 启动其 `vp pack` 也一样。
+2. 找到 `vp pack` 加载的 `typescript`。它是从已安装的 `vite-plus` 解析出的版本，通常属于工作区根目录。使用 pnpm 或 Yarn 2 及更高版本时，分别声明了 `vite-plus` 和 `typescript` 的软件包会加载自己的编译器，包括通过 `vp run` 启动该包的 `vp pack` 时。
 3. 如果没有组件需要经典 TypeScript API，请将该包中的 `typescript` 升级到 7.1 或更高版本，并保留 `generator: 'tsgo'`。
 4. 如果导入 `typescript` 的代码、`knip` 或 TypeDoc 等工具，或某个库的对等依赖范围需要 TypeScript 6 或更早版本，请保留该版本，并将 `generator: 'tsgo'` 改为 `generator: 'tsc'`。
 5. 如果没有脚本运行 `tsgo`，也没有代码导入该包，请移除 `@typescript/native-preview`。
@@ -168,7 +240,7 @@ export default defineConfig({
 
 两个包都会安装 `tsc` 可执行文件，包管理器可能会链接 `typescript-next` 提供的那个。这样一来，现有的 `tsc` 脚本就会运行 TypeScript 7。若要在脚本中保留经典编译器，请在声明 `typescript` 的包中通过路径运行它，例如 `node ./node_modules/typescript/bin/tsc --noEmit`。
 
-## 任务缓存配置
+## 任务缓存配置 {#task-cache-configuration}
 
 `vp migrate` 会将每个任务顶层的 `env`、`untrackedEnv`、`input` 和 `output` 移入任务的 [`cache`](/config/run#cache) 对象。它会更新 `vite.config.*` 中静态的 `run.tasks` 对象。现有 Vite+ 项目（包括工作区包）即使不使用 `--full` 也会执行此迁移。
 
@@ -210,7 +282,7 @@ build: {
 
 当 `cache: false` 时，移入的设置不会生效，因此请决定移除它们还是启用缓存。对于其他方面均已更新的项目，`vp migrate` 会打印这些警告，但不会继续执行迁移的其余部分。
 
-## 依赖规则
+## 依赖规则 {#dependency-rules}
 
 迁移会保留项目的软件包管理器声明策略。现有的 `packageManager` 或 `devEngines.packageManager` 字段仍是事实来源，而仅依赖锁文件的项目仍保持未固定状态。具体来说，迁移不会将其自身安装时使用的软件包管理器版本转变为贡献者或 CI 所需的新精确版本。迁移推断出未声明的软件包管理器时，会打印警告；希望显式固定版本的项目可以使用 `vp env pin`。
 
@@ -224,11 +296,18 @@ build: {
 | `@vitest/*`                    | 直接安装的锁步包会与捆绑的 Vitest 版本对齐（见 [Vitest 生态包](#vitest-ecosystem-packages)）。                                                                       |
 | `@voidzero-dev/vite-plus-test` | 在所有位置移除，包括 dependencies、overrides、resolutions 和 catalog 别名。导入会重写为当前的 `vite-plus/test*` 接口。                                               |
 
-Vite+ 内置 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-preview`，因此迁移会移除它们在 `devDependencies` 中的条目。如果迁移后仍有代码导入 `oxlint` 或 `oxfmt`，例如在 `oxlint.config.ts` 或 `oxfmt.config.ts` 中导入 `defineConfig`，就会保留相应的包。如果某个包还在 `dependencies`、`optionalDependencies` 或 `peerDependencies` 中列出了这些工具之一，该工具的所有声明都会保留，包括开发依赖。这类包会发布或运行该工具，而它的使用者不一定使用 Vite+。例如，tsdown 插件会保留 `tsdown` 作为对等依赖和测试所用的开发依赖。其 `tsdown` 导入也会保持不变，不会迁移到 `vite-plus/pack`。迁移还会保留这些声明对应的目录条目，确保保留的 `catalog:` 引用仍可解析。如果脚本[向 tsdown 传入配置文件](#package-script-rewrite-rules)，对应的包也会保留 `tsdown`。
+Vite+ 捆绑了 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-preview`，因此迁移时会移除这些 `devDependencies` 条目。如果迁移后仍存在对 `oxlint` 或 `oxfmt` 的导入（例如[保留的配置](#oxlint-and-oxfmt-typescript-configs) `oxlint.config.ts` 中的 `defineConfig`），或保留的 lint-staged 命令仍会运行该工具，则会保留相应的依赖。如果软件包还在 `dependencies`、`optionalDependencies` 或 `peerDependencies` 中列出其中一项，则会保留该项的所有声明，包括开发依赖。此类软件包会发布或运行自身的工具，而其使用方不一定使用 Vite+。例如，tsdown 插件会将 `tsdown` 保留为 peer 依赖，也保留用于测试的 devDependency。它的 `tsdown` 导入也保持原样，仍从原包导入，无需改成 `vite-plus/pack`。相关声明的目录条目也会保留，因此保留的 `catalog:` 引用仍可解析。如果脚本[向 tsdown 传入配置文件](#package-script-rewrite-rules)，对应的软件包也会保留 `tsdown`。
 
-迁移所替代的工具也遵循相同规则，包括 ESLint 及其插件、Prettier 和 `prettier-plugin-*`、lint-staged、tsup、tsx、oxnode 和 ts-node。如果某个包保留了 tsup，也会保留其 tsup 配置和脚本，因为迁移不会在该包中执行 `tsdown-migrate`。
+被迁移替换的工具也适用同样规则，包括 ESLint 及其插件、Prettier 及其插件和可共享配置、lint-staged、tsup、tsx、oxnode 和 ts-node。保留 tsup 的软件包也会保留 tsup 配置和脚本，因为迁移不会在其中运行 `tsdown-migrate`。
 
-如果项目中的脚本或组件导入 ESLint 或 Prettier，例如构建脚本中的 `import { format } from 'prettier'`，迁移也会保留相应的开发依赖。但仍会删除工具的配置文件，因此请更新 `new ESLint()` 等读取这些文件的代码。
+迁移也会保留项目中某个脚本或组件仍导入的 ESLint 或 Prettier 开发依赖，例如构建脚本中的 `import { format } from 'prettier'`。工具配置文件仍会被删除，因此需要更新读取配置的代码，例如 `new ESLint()`。Prettier 也可以在没有导入语句的情况下加载软件包。如果项目文件仍导入 Prettier，迁移也会保留以下软件包：
+
+- 该文件可能传给 Prettier 的插件，例如 `plugins: ['@prettier/plugin-xml']`，即使插件名称来自另一个模块、一个 JSON 文件或导入该文件的其他文件。
+- 如果文件导入了一个可共享配置，或项目使用会自动加载已安装插件的 Prettier 2，则保留所有插件与可共享配置。
+- 如果代码用 `resolveConfig()` 或 `getFileInfo()` 读取配置，则保留工作区包的 Prettier 配置指定的插件。
+- 如果此类配置本身是可共享配置、采用 JavaScript 或无效，则保留所有插件和可共享配置。
+
+对于 Prettier，迁移会移除 `prettier`、`@prettier/*`、`prettier-plugin-*`、`prettier-config-*`、带作用域的形式（例如 `@trivago/prettier-plugin-sort-imports` 和 `@acme/prettier-config`），以及 `@types/prettier`。它会保留自行运行 Prettier 的工具，例如 `pretty-quick` 和 `stylelint-prettier`。如果工作区包的 `"prettier"` 字段加载与根目录的 `"prettier"` 字段相同的共享配置文件，例如 `"prettier": "@acme/prettier-config"`，迁移也会移除此字段。如果代码仍可读取该配置（例如通过 `resolveConfig()`），则会保留该字段，包括该包中的文件或脚本、引用包内路径的其他包文件，或工作区根目录中的代码。迁移只转换工作区根目录的配置。如果该字段加载其他文件，例如该包的另一个版本或 `"./prettier.json"` 这样的相对路径，迁移会保留该字段和配置包，并报告它们。
 
 如果以下任何文件在 `jsPlugins` 中直接加载 ESLint 插件、通过 `package.json` 中的 `imports` 加载它，或通过重新导出它的本地文件加载它，该插件也会保留：
 
@@ -240,7 +319,7 @@ Vite+ 内置 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-pr
 
 如果这类插件将 `eslint` 或另一个 ESLint 包列为必需的对等依赖，该包也会保留，并在摘要中列出。依赖会保留在声明插件的包中。如果该包没有列出此依赖，就在根目录中保留它。如果根目录也没有列出，则在其他工作区包中保留。迁移会从已安装的插件中读取对等依赖。如果尚未安装插件，迁移会保留 `eslint`。
 
-### 版本选择
+### 版本选择 {#version-selection}
 
 - `vite-plus` 固定为执行迁移的 CLI 的具体版本，绝不会使用 `latest` dist-tag。
 - `vite` 别名指向同一 Vite+ 版本中的 `@voidzero-dev/vite-plus-core`。
@@ -248,7 +327,7 @@ Vite+ 内置 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-pr
 - 有意指定的协议固定会被保留：`workspace:`、`file:`、`link:`、`npm:`、`github:`、Git URL 和 HTTP URL。
 - 迁移会协调每个工作区包，而不只是根清单。共享的 overrides 和 catalogs 保留在工作区根目录；提供 peer 的依赖属于每个需要它的包。
 
-### Vite 和 Overrides
+### Vite 和 Overrides {#vite-and-overrides}
 
 在 pnpm 包中使用 `vite-plus` 无需声明 `vite`。`vite-plus` 包含一个别名指向其 core 的 `vite` 依赖，可满足 Vitest 所需的 peer。迁移会为其他 Vite 使用方保留工作区 override，但不会仅仅因为某个包使用了 `vite-plus` 就添加 `vite`。
 
@@ -287,7 +366,7 @@ Vite+ 内置 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-pr
 
 仅有 peer 声明并不会安装 Vitest。如果保留下来的 `peerDependencies.vitest` 使用了迁移将移除的 catalog 条目，则会先将其解析为公开的 peer 范围。
 
-### Vitest 生态包
+### Vitest 生态包 {#vitest-ecosystem-packages}
 
 官方当前的 `@vitest/*` 包通常与 Vitest 同步发布。迁移会对项目直接安装的包进行版本对齐，包括 `@vitest/coverage-v8`、`@vitest/coverage-istanbul`、`@vitest/ui` 和 `@vitest/web-worker`：
 
@@ -306,11 +385,11 @@ Vite+ 内置 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-pr
 
 `vp migrate` 会将已移除的 Vite+ WebdriverIO 别名恢复为 `@vitest/browser-webdriverio`；如果缺少该提供程序，则添加 `^5.0.0`。它会升级较旧版本、收窄允许低于 `5.0.0` 的范围、更新引用的 catalog 条目，并移除强制使用较旧提供程序的 override。符合最低版本要求的版本和范围会保持不变。迁移会确保存在必需的 `webdriverio` peer，并添加与捆绑 Vitest 相匹配的 `@vitest/browser` override（Yarn 使用 `resolutions`）。之后的社区提供程序升级由你自行管理。请参阅[社区 WebDriverIO 提供程序](./vitest-v5.md#community-webdriverio-provider)。
 
-## 源码重写规则
+## 源码重写规则 {#source-rewrite-rules}
 
 对于根目录代码检查配置中禁用了 `vite-plus/prefer-vite-plus-imports` 的文件，迁移会跳过 Vite 和 Vitest 的导入重写。如果工作区外的模板通过上级目录中的依赖来解析保留的 Vitest 导入，迁移会保留该声明。参见[在模板和示例中保留上游导入](./migrate.md#keeping-upstream-imports-in-templates-and-examples)。
 
-### `vite` 导入
+### `vite` 导入 {#vite-imports}
 
 **只有在配置入口文件中**，`vite` 和 `vite/*` 导入才会重写为 `vite-plus`，这些文件是 `vite.config.*` 和 `vitest.config.*`。其他所有文件均保留 `vite` 导入，原因有两个：
 
@@ -323,14 +402,14 @@ Vite+ 内置 Oxlint、Oxfmt、tsdown、`@vitest/browser` 和 `@vitest/browser-pr
 
 `declare module 'vite'` 扩展只在 `vite.config.*` 和 `vitest.config.*` 中重写，其他位置保持不变。在这些文件之外，`vite` 别名仍会将它们指向 `@voidzero-dev/vite-plus-core`，其中的 `UserConfig` 为来自 `vite-plus` 的 `defineConfig` 提供类型。要扩展 `vite-plus` 自身的 API，请手动编写 `declare module 'vite-plus'`。
 
-### `vitest` 和浏览器导入
+### `vitest` 和浏览器导入 {#vitest-and-browser-imports}
 
 - 普通 `vitest` 导入会重写为 `vite-plus/test`，`vitest/config` 会重写为 `vite-plus`。其他 `vitest/*` 子路径遵循显式入口映射（与 [Vitest 入口](./vitest-v5.md#entry-points-and-packages)中的表格一致）：`vitest/reporters` 和 `vitest/coverage` → `vite-plus/test/node`，`vitest/environments` 和 `vitest/snapshot` → `vite-plus/test/runtime`，`vitest/mocker` → `vite-plus/test/mocker`，`@vitest/browser` 子路径 → `vite-plus/test/browser*`。旧版 shim `vite-plus/test/reporters`、`vite-plus/test/coverage`、`vite-plus/test/environments` 和 `vite-plus/test/snapshot` 也会分别映射到 `/test/node` 和 `/test/runtime`。
 - 旧版 Playwright 和 WebdriverIO 提供程序导入会在此次重写之前检测，以免丢失其可选提供程序依赖。
 - scoped 的 `@vitest/browser*` 导入会重写为对应的 `vite-plus/test/browser*` 导出，并在需要时提供选择加入的提供程序。
 - 已有的 `vite-plus/test*` 导入保持不变。
 
-### Oxlint JS Plugin 导入
+### Oxlint JS Plugin 导入 {#oxlint-js-plugin-imports}
 
 Vite+ 内置 Oxlint，因此迁移会移除没有任何导入需要的独立 `oxlint` 依赖。你自己的 Oxlint JS 插件会按名称导入插件开发 API。移除依赖后，该导入就无法解析，导致 `vp lint` 加载插件失败。
 
@@ -350,7 +429,7 @@ Vite+ 内置 Oxlint，因此迁移会移除没有任何导入需要的独立 `ox
 
 如果包在 `dependencies`、`optionalDependencies` 或 `peerDependencies` 中声明了 `oxlint` 或 `@oxlint/plugins`，迁移也会跳过该包。这些依赖可能供已发布的 Oxlint 插件使用，而插件的使用者不一定运行 Vite+。
 
-当源码、包导入别名或构建后的插件仍引用 `@oxlint/plugins` 时，清理过程会保留对 `@oxlint/plugins` 的开发依赖。这包括 `dist`、`build` 和 `out` 等目录中被忽略的输出。
+The cleanup retains a development dependency on `@oxlint/plugins` when source, package import aliases, or built plugins still reference it. This includes ignored output in directories such as `dist`, `build`, and `out`.
 
 ### Oxlint JS 插件规则 {#oxlint-js-plugin-rules}
 
@@ -377,9 +456,7 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 切换后，迁移会像 `vp build` 一样以生产模式解析每个配置。如果解析结果仍通过其他值选择 esbuild，例如基于 `mode` 的三元表达式、返回构建选项的辅助函数或环境继承的 `build` 选项，迁移会发出警告，保留该值供你修改。迁移读取各环境实际使用的值，因此如果所有环境都覆盖了某个顶层值，就不会针对它发出警告。警告会指出 `build.minify`，如果只有某个环境选择了 esbuild，则会指出 `environments.client.build.minify` 等环境路径。如果 `package.json` 中的脚本运行 `vite build --ssr`，迁移还会在独立进程中按该构建的方式解析配置，并检查其创建的 SSR 环境。
 
-<a id="what-is-never-rewritten"></a>
-
-### 永远不会重写的内容
+### What Is Never Rewritten
 
 - `vp migrate` 会保留 `declare module 'vitest'` 和 `declare module '@vitest/browser*'` 中的模块名。符合条件的副作用导入仍会重写，例如将 `import 'vitest'` 改为 `import 'vite-plus/test'`。TypeScript 会分别解析扩展声明中指定的模块和导入的模块。
   - 要保留 `declare module 'vitest'`，请在包含该声明的包中保留对 `vitest` 的直接依赖。迁移工具会保留或添加该依赖，并固定为 Vite+ 内置的确切版本。你可以在同一文件中使用 `import 'vite-plus/test'`。
@@ -389,13 +466,11 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 `prefer-vite-plus-imports` lint 规则遵循相同的 Nuxt 例外，因此 lint 自动修复也会保留这些导入。
 
-<a id="package-script-rewrite-rules"></a>
-
-## 包脚本重写规则
+## Package Script Rewrite Rules
 
 迁移会重写 `package.json` 脚本中由 Vite+ 工具链提供的命令，同时保留其参数：
 
-| 之前          | 之后                                        |
+| 之前                                                                            | 之后                                                               |
 | ------------- | -------------------------------------------- |
 | `vite`        | `vp dev`，或对应的 `vp` 子命令             |
 | `vitest`      | `vp test`                                    |
@@ -410,11 +485,13 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 | `oxnode`      | `vpx`，当其可选迁移运行时                   |
 | `ts-node`     | `vpx`，适用于受支持的 transpile-only 命令   |
 
+迁移会保留将格式化代码输出到管道或文件的 `prettier` 命令，例如 `prettier a.json > b.json`，因为 `vp fmt` 会直接写入源文件。带 `--stdin-filepath` 的命令会被重写，除非同时使用 `--check` 或 `--list-different`。对于保留的命令，迁移会保留 `prettier` 及其配置。
+
 `vp pack` 没有 `--config` 选项。当 `tsdown` 命令指定默认配置文件 `tsdown.config.*` 时，项目首次迁移会移除 `-c` 或 `--config`，并改用 `vp pack`。在 `package.json` 脚本中，仍带有该选项的命令会继续运行 `tsdown`，即使同一脚本中的其他命令已经改用 `vp pack` 也一样。该包也会保留 `tsdown` 开发依赖。当命令指定其他配置文件、位于带引号的字符串中，或通过 `env`、`pnpm exec` 或 `npx` 运行时，都会出现这种情况。
 
 对于通过 `bunx` 启动的命令，迁移会保留 `bunx` 及其 `--bun` 标志（保留用户选择的 runtime），只重写受管理的命令。tsx 是例外：`bunx tsx` 会变为 `vpx`，而 `bunx --bun tsx` 会保留 tsx（参见 [tsx 到 `vpx`](#tsx-to-vpx)）。当 `bunx` 位于 `run` 或 `--` 等命令启动器分隔符之后时，同样有效：
 
-| 之前                                                    | 之后                                                     |
+| 之前                                                                            | 之后                                                               |
 | ------------------------------------------------------- | -------------------------------------------------------- |
 | `bunx --bun vite build`                                 | `bunx --bun vp build`                                    |
 | `bunx --bun vitest run`                                 | `bunx --bun vp test run`                                 |
@@ -429,11 +506,11 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 当 `package.json` 脚本、lint-staged 任务或 `#!/usr/bin/env tsx` shebang 运行 [tsx](https://tsx.is) 时，迁移会提供将其替换为 Vite+ TypeScript 脚本运行器 [`vpx`](/guide/vpx) 的选项。它会改写 `package.json` 中的脚本和 lint-staged 任务、JSON lint-staged 文件中的任务，以及脚本文件中的 `#!/usr/bin/env tsx` shebang：
 
-| 之前                                                                      | 之后                                               |
+| 之前                                                                            | 之后                                                               |
 | -------------------------------------------------------------------------- | -------------------------------------------------- |
 | `tsx src/seed.ts --rows 10`                                                | `vpx src/seed.ts --rows 10`                        |
 | `tsx watch --include "*.json" src/a.ts`                                    | `vpx --watch --include "*.json" src/a.ts`          |
-| `npx tsx a.ts`、`pnpm exec tsx a.ts`、`pnpm dlx tsx a.ts`、`bunx tsx a.ts` | `vpx a.ts`                                         |
+| `npx tsx a.ts`, `pnpm exec tsx a.ts`, `pnpm dlx tsx a.ts`, `bunx tsx a.ts` | `vpx a.ts`                                         |
 | `node --import tsx ./a.ts`                                                 | `node --import vite-plus/register ./a.ts`          |
 | `node --import=tsx --test`                                                 | `node --import=vite-plus/register --test`          |
 | `NODE_OPTIONS='--import tsx' mocha`                                        | `NODE_OPTIONS='--import vite-plus/register' mocha` |
@@ -446,9 +523,29 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 对于 tsx 可执行文件及 `--loader tsx/esm`、`-r tsx/cjs` 等旧版 loader 形式，迁移沿用现有的 `vpx` 规则。若命令使用 `--eval`、`--print` 或 `--check`、REPL、没有文件或处于监视模式的 `--test`、没有扩展名的入口，或通过 `NODE_OPTIONS` 加载 tsx，迁移会保留 tsx 并发出警告。包含管道、变量或子 shell 的命令也会保留。`vpx` 同样接受 `TSX_TSCONFIG_PATH` 作为备用配置；显式的 `--tsconfig` 优先。
 
-两种迁移路径都会读取命令指向的脚本，包括本地 `--require` 和 `--import` 模块。若脚本尚不存在（例如由前置命令生成），或 Vite+ loader 无法运行该脚本，迁移会保留 tsx：例如，tsx 可将 `require('./a.js')` 解析为 `a.ts`，但 `vpx` 不会；`.cts` 文件含有 `import` 或 `export`；或者没有 `"type": "module"` 的包中，文件混用了 `import` 与 `__dirname`、`__filename`、`require()` 或 `module.exports`。检查会跳过 glob 和 `cd` 或其他 shell 状态变更之后的脚本，并且只读取命令指定的文件，不会跟踪它们导入的模块。该检查不会检测其他编译差异，例如标准装饰器、`require()` 中的 tsconfig `paths`，或 `node16`/`nodenext` 模块配置；脚本运行时 loader 会报告这些问题。如果包在 `dependencies`、`optionalDependencies` 或 `peerDependencies` 中声明了 tsx，也会保留该依赖，因为替换项来自 `vite-plus` devDependency。
+两种迁移方式都会读取命令指定的脚本，包括本地的 `--require` 和 `--import` 模块。如果脚本尚未存在（例如由更早的命令生成），或 Vite+ 加载器处理它时会失败，则会保留 tsx：
 
-只有在没有其他地方使用 tsx 时，迁移才会移除 `tsx` devDependency：包括未改写的脚本、源码或构建产物中的 `tsx` 导入或 `tsx/esm/api` 等子路径、`package.json` `imports` 别名、shebang、`package.json` 或 JSON/JavaScript 配置中的工具设置（如 `--import=tsx`），以及 CI 工作流、Git hooks 或 shell 脚本中的 tsx 命令。只要工作区包仍在使用，根依赖就会保留；只要某个包的嵌套包仍在使用，该包依赖也会保留。若 tsx 仍被使用，警告会指出具体位置。
+- 含有 `import` 或 `export` 的 `.cts` 或 `.cjs` 文件
+- 在不含 `"type": "module"` 的软件包中，同时使用 `import` 与 `__dirname`、`__filename`、`require()` 或 `module.exports` 的文件
+- 在不含 `"type": "module"` 的软件包中，如果 tsconfig 的 `module` 为 `es2015`、`es2020`、`es2022` 或 `esnext`，且 `.ts` 或 `.tsx` 文件使用了上述任一 CommonJS 全局变量
+- `.mts` 文件，或 `"type": "module"` 软件包中的 `.ts`、`.tsx` 或 `.jsx` 文件，当它使用 `module`、`exports` 或 `export =`，且没有其他 `export` 或 `import.meta` 时
+
+这些规则也适用于脚本通过 `import`、`export ... from`、`import()` 或 `require()` 加载的项目文件，以及这些文件继续加载的文件。迁移像加载器一样查找，例如为 `require('./config')` 查找 `config.ts`，为 `./helper.cjs` 查找 `helper.cts`，并解析 package.json `imports` 条目（如 `#config`）、自引用、tsconfig `paths` 别名或工作区包。对于 package.json 条目，迁移遵循命令的 `--conditions`。当 `vpx` 将导入编译成 `require()`（见 [CommonJS 软件包](/guide/vpx#commonjs-packages)）时，会对 `import` 和 `require` 两种条件都检查文件，因为 Node.js 22.18.0 至 22.22.2 会保留导入语句。如果某项导入只包含类型，或编译器因代码未使用该导入而移除它，则不会继续追踪。
+
+`require()` 会改变适用于所加载文件和 `--require` 模块的两条规则：第二条适用于所有软件包；第三条仅在文件导入或导出类型时适用。此外，只要 CommonJS 脚本通过静态 `import` 导入 `.mts` 或 `.mjs` 文件，或者导入 `"type": "module"` 软件包中的文件，tsx 就会将该文件编译为 CommonJS。因此，只要这个文件使用了 CommonJS 全局变量，迁移就会保留 tsx。
+
+当一个由 `vpx` 作为 ES 模块运行的文件导入了 Node.js 无法找到的名称时，迁移也会保留 tsx。tsx 会将此类导入编译为 `require()`，缺失的名称会变成 `undefined`：
+
+- 从 CommonJS 模块进行命名导入或重新导出，而 Node.js 无法在模块中找到该名称，例如 `import { groupBy } from 'lodash'`
+- 文件通过 `import * as _` 读取此类模块的某项属性
+- `export { Options } from './types'`，或文件导入后重新导出 Options，而 `Options` 只是类型
+- 另一个文件没有导出的名称
+
+警告会指出文件、导入语句和修复方式。针对这条规则，迁移还会用 Node.js 处理 CommonJS 时使用的词法分析器，读取已安装软件包的入口文件以及它重新导出的文件。找不到或无法读取另一个模块时，例如软件包尚未安装，会重写命令。如果代码将命名空间作为值传递，或使用计算得到的属性名，迁移无法识别。
+
+仅含类型的语句（例如 `import type` 或 `export interface`）在前两条规则中不会算作 `import` 或 `export`。第二条规则有例外：通过 require 加载的 `.mts` 文件，或 `"type": "module"` 软件包中以同样方式加载的文件。此检查会跳过通配模式，也会跳过 `cd` 或其他 Shell 状态变化之后的脚本。对于 `node_modules` 中已安装的文件，只会读取其导出的名称。它不会检查默认 JSX 运行时等其他编译器差异。文件在 `vpx` 下使用了另一份 tsconfig，或保留的 `--tsconfig` 比在 tsx 下作用于更多文件时，迁移也不会发出警告。这两种情况都可能在旧版和标准装饰器之间切换，装饰器可能接收到不同参数，且 `vpx` 在禁用 `experimentalDecorators` 时会拒绝参数装饰器。其他限制请参阅[从 tsx 迁移](/guide/vpx#coming-from-tsx)。如果软件包在 `dependencies`、`optionalDependencies` 或 `peerDependencies` 中声明了 tsx，也会保留它，因为替代工具来自 `vite-plus` 开发依赖。
+
+仅在没有任何内容继续使用 tsx 时，迁移才移除 `tsx` 开发依赖：没有保留的脚本，没有导入 `tsx` 或 `tsx/esm/api` 等子路径（包括源码、构建输出及 `package.json` 的 `imports` 别名），没有 shebang，没有在 `package.json` 或 JSON、JavaScript 配置中使用 `--import=tsx` 之类的工具设置，也没有 CI 工作流、Git 钩子和 Shell 脚本中的 tsx 命令。只要任一工作区包仍使用 tsx，就会保留根目录中的依赖。只要嵌套包仍使用 tsx，或另一个包保留的命令可能在该包中运行 tsx（例如 `pnpm --filter app exec tsx seed.ts`），也会保留相应软件包中的依赖。保留 tsx 时，警告会列出仍在使用它的内容。
 
 工具配置和源码需要手动修改。例如，将 `nodeArguments: ['--import=tsx']` 改为 `nodeArguments: ['--import=vite-plus/register']`，或将 Mocha 的 `"import": "tsx"` 改为 `"import": "vite-plus/register"`。若项目使用 tsx 程序化 API，请保留 tsx。
 
@@ -458,7 +555,7 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 迁移会提供将 `@oxc-node/cli` 中的 `oxnode` 替换为 `vpx` 的选项。它会改写 `package.json` 脚本、`package.json` 和 JSON 文件中的 lint-staged 任务，以及 `#!/usr/bin/env oxnode` shebang。`#!/usr/bin/env -S node --import @oxc-node/core/register` 等 Node.js preload shebang 会保留 Node.js，并改用 `vite-plus/register`，扩展名缺失的脚本也适用。迁移会保留 shebang 的 `env` 语法、标志和相对路径。对于已使用 Vite+ 的项目，请运行 `vp migrate --full` 以执行此迁移。
 
-| 之前                                                      | 之后                                                 |
+| 之前                                                                            | 之后                                                               |
 | --------------------------------------------------------- | ---------------------------------------------------- |
 | `oxnode ./scripts/seed.ts`                                | `vpx ./scripts/seed.ts`                              |
 | `oxnode -C dev ./build.ts`                                | `vpx -C dev ./build.ts`                              |
@@ -497,23 +594,23 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 若工作目录没有配置，但入口文件会发现另一份配置，preload 也会保持不变。迁移不会扫描导入模块以查找其他配置文件。
 
-自定义编译器、transpiler、SWC、ts-node 编译器覆盖、无法支持的配置继承、eval 和 REPL 用法都会保持不变。环境文件、Node.js 配置文件、额外 preload 和不受支持的 `NODE_OPTIONS` 赋值也会保留原命令，因为它们可能在注册前更改 ts-node 设置。非空的 `VP_SCRIPT_TSCONFIG`、`TSX_TSCONFIG_PATH` 或 `OXC_TSCONFIG_PATH` 赋值会保持不变，因为它们会选择其他配置。迁移会检查命令指定脚本中已知的模块不兼容问题，但不会跟踪其导入。迁移后的脚本遵循 [`vpx` 的 tsconfig 和模块规则](/guide/vpx#tsconfig)。
+自定义编译器、转译器、SWC、对 ts-node 编译器的覆盖、不受支持的配置继承、eval 和 REPL 用法都会保留。涉及环境文件、Node.js 配置文件、额外预加载或不受支持的 `NODE_OPTIONS` 赋值时，也会保留原命令，因为这些设置可能在注册前改变 ts-node 的配置。`VP_SCRIPT_TSCONFIG`、`TSX_TSCONFIG_PATH` 或 `OXC_TSCONFIG_PATH` 的非空赋值也会保留，因为它们会选用其他配置。迁移会检查明确指定的脚本及其通过 `import` 或 `require()` 加载的项目文件，查找已知的模块不兼容情况，包括 Node.js 找不到的名称（参见[从 tsx 迁移到 `vpx`](#tsx-to-vpx)）。迁移后的脚本遵循 [`vpx` 的 tsconfig 和模块规则](/guide/vpx#tsconfig)。
 
 静态导入或重新导出 CommonJS 值的条目也会保持不变，包括命名、namespace 和 default 绑定、CommonJS 包中的 `.js` 文件以及软件包入口。迁移会检查 import 和 require 的解析结果，但不会执行依赖。目标无法解析或两种模式解析到不同目标时，会保留命令以便手动审查。即使 `esModuleInterop: true`，CommonJS 的 `__esModule.default` 值也可能以不同于 Node.js 的方式展开，因此仅有此设置并不足以确保 default 导入安全。仅类型导入和导出、仅用于副作用的导入、已确认的 ES module 目标，以及 Node.js 内置模块的命名绑定不会触发此检查。
 
 与 oxnode 类似，迁移会改写 package scripts、JSON lint-staged 任务和受支持的 env shebang。需要固定配置的 shebang 会保持不变，因为配置路径取决于调用方工作目录。已有 Vite+ 项目请使用 `vp migrate --full`。只有在没有剩余命令、loader、API 导入或配置引用需要时，才会移除 `ts-node` 开发依赖。runtime 和 peer 依赖会保留，`typescript` 也不会移除。
 
-## 持续集成规则
+## 持续集成规则 {#continuous-integration-rules}
 
 迁移会将 `.github` 下 GitHub Actions 工作流和复合操作中的精确 `voidzero-dev/setup-vp@v1` 引用替换为该 Vite+ 版本已知的最新精确 `setup-vp` 版本。冻结的 `v1` 标签不会接收新版本。已有的精确版本和 commit SHA 保持不变。
 
-## Node.js 版本规则
+## Node.js 版本规则 {#nodejs-version-rules}
 
 迁移会将 Volta 的 `volta.node` 固定版本转换为 `.node-version`，因为 Vite+ 不读取 Volta。对于已有的 Vite+ 项目，此转换属于完整设置范围，因此会通过 `vp migrate --full` 运行；全新迁移则会无条件运行。
 
 - 如果 `.node-version` 或 `.nvmrc` 已存在，迁移会保留它们并跳过 Volta 转换。Vite+ 会直接读取这两个文件（参见 [Node.js 选择](/guide/env#node-js-selection)）。
 
-## 包管理器规则
+## 包管理器规则 {#package-manager-rules}
 
 ### pnpm
 
@@ -556,7 +653,7 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 
 - 在添加匹配的 override 之前，会先规范化直接别名，以免 npm 因 `EOVERRIDE` 失败。
 - 当真实的 Vite 安装切换为 core 别名时，会先移除过时的 Vite 安装和锁文件状态，然后再重新安装。
-- 当嵌套的 Vitest 包无法解析 `vite` 时，选择加入的浏览器提供程序布局会获得顶层的 `vite` 边。
+- Opt-in browser-provider layouts get a top-level `vite` edge when nested Vitest packages otherwise cannot resolve it.
 
 ### Yarn
 
@@ -575,7 +672,7 @@ Vite 8 不再安装 esbuild，因此升级后 `build.minify: 'esbuild'` 和 `bui
 - 如果现有命名 catalog 已包含 `vite-plus`、`vite` 或 `vitest`，迁移会将缺失的工具链条目加入该 catalog，而不是在旁边创建默认 catalog。
 - core 别名会被镜像为直接的 `vite` 依赖，使 Bun 在应用 overrides 之前能够看到 peer provider。
 
-## 迁移后
+## 迁移后 {#after-the-migration}
 
 - 每个 Vite 配置都会检查是否存在与 Rolldown 不兼容的模式（例如 `manualChunks`）。发现的任何内容都会作为警告报告；配置不会被修改。
 - 迁移会重新安装依赖以刷新锁文件。如果安装失败，迁移会报告错误并以非零状态退出。

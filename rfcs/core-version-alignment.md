@@ -295,9 +295,7 @@ their own core.
   `^9.0.0-beta.5` although its Vite is too old. Plugins use such floors during
   a Vite beta, for example `@sveltejs/vite-plugin-svelte` declares
   `^8.0.0-beta.7 || ^8.0.0`. `9.0.0-beta.3.vp.0` has no false result there.
-- **Publish core only when the bundled Vite changes.** Core also bundles
-  Rolldown, tsdown, and Vite+ patches, so a Vite+ release without a Vite
-  change could not publish a new core.
+- **只在捆绑的 Vite 发生变化时发布核心包。**核心包还捆绑了 Rolldown 和 Vite+ 补丁，因此如果 Vite+ 发布新版本而 Vite 没有改动，就不能发布新的核心包。
 - **Ask plugins to widen their peer ranges.** Plugins cannot know about a
   `1.x` alias target, and the npm warning comes from the `vite-plus`
   dependency tree itself.

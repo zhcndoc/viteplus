@@ -1,8 +1,8 @@
-# 创建项目
+# 创建项目 {#creating-a-project}
 
 `vp create` 可以在现有的工作区中交互式地搭建新的 Vite+ 项目、单体仓库和应用。
 
-## 概述
+## 概述 {#overview}
 
 `create` 命令是开始使用 Vite+ 的最快方式。它可以通过以下几种方式使用：
 
@@ -12,7 +12,7 @@
 
 此命令支持内置模板、社区模板以及来自 GitHub 和 GitLab 的远程模板。
 
-## 用法
+## 用法 {#usage}
 
 ```bash
 vp create
@@ -24,7 +24,7 @@ vp create <template> -- <template-options>
 
 对于内置模板和随附的 `@org` 模板，输入 `.` 与传入 `--directory .` 效果相同。如果文件夹名称是有效的 npm 包名，CLI 就会使用它，否则会生成一个名称。
 
-### 未安装全局 CLI
+### 未安装全局 CLI {#without-the-global-cli}
 
 如果尚未安装[全局 `vp`](/guide/global-cli)，Vite+ 提供了 `create-vite-plus` 软件包，可通过包管理器运行 `vp create`。
 
@@ -60,7 +60,7 @@ pnpm create vite-plus vite:application --directory my-app
 
 创建项目后，通过包管理器运行 `vp`，例如 `pnpm exec vp run`。
 
-## 内置模板
+## 内置模板 {#built-in-templates}
 
 Vite+ 提供以下内置模板：
 
@@ -69,7 +69,7 @@ Vite+ 提供以下内置模板：
 - `vite:library` 创建使用 [`vp pack`](/guide/pack) 构建的新 TypeScript 包，不会配置 UI 框架。
 - `vite:generator` 创建一个新的代码生成器（仅限单体仓库，参见 [代码生成器](#code-generators)）。
 
-## 模板来源
+## 模板来源 {#template-sources}
 
 `vp create` 不仅限于内置模板。
 
@@ -98,13 +98,13 @@ const fromCreate = process.env.VP_USER_AGENT?.split(' ').includes('command/creat
 如果 `vp create` 没有提供合适的模板，请使用框架或工具自带的初始化程序创建项目，然后按照 [`vp migrate` 指南](/guide/migrate)将生成的项目迁移到 Vite+。
 :::
 
-### npm 模板使用的 Node.js 版本 {#node-js-version-for-npm-templates}
+### Node.js version for npm templates
 
 npm 模板可以在其 `package.json` 的 `engines.node` 中声明支持的 Node.js 版本。如果通过 `vp env default` 设置的全局默认版本超出此范围，`vp create` 就会使用范围内的版本运行模板。它优先使用已安装的版本，其次是最新的 LTS，必要时会下载缺少的版本。全局默认版本保持不变。如果未设置默认版本，同样的规则也适用于最新的 LTS。如果没有可用的匹配版本，模板会使用你的默认版本运行。对于未指定版本的模板，npm 此时可以选择支持该版本的较旧发行版。模板未指定版本、指定了标签或确切版本时，`vp create` 会读取版本范围，但对 `void@1` 这样的版本范围不会读取。如果包管理器因最短发布时间限制等原因运行较旧的发行版，`vp create` 会使用该发行版的范围。
 
 模板执行完成后，由新项目决定版本。如果项目文件未声明版本，摘要会建议运行一条 [`vp env pin`](/guide/env#manage) 命令，因为否则项目中的 `vp` 命令会使用全局默认版本。运行 `vp env off npm` 后，如果系统中没有 npm，模板声明的 npm 版本可能只有全局默认版本附带的 npm 才能满足。这时 `vp create` 会使用全局默认版本安装和格式化项目，不建议固定版本。
 
-如果通过 `vp env use` 或 `VP_NODE_VERSION` 选择了版本，或当前目录声明了版本，`vp create` 就会用该版本运行模板。在已有的 monorepo 中，它使用该 monorepo 的版本运行模板。
+如果通过 `vp env use` 或 `VP_NODE_VERSION` 选择了版本，或当前目录声明了版本，`vp create` 会用该版本运行模板。默认值为 [`system`](/guide/env#system-node-js-as-the-default) 时，会使用系统上的 Node.js 运行模板。在已有的 monorepo 中，则使用该 monorepo 的版本。
 
 ## 包管理器选择 {#package-manager-selection}
 
@@ -128,7 +128,7 @@ npm 模板可以在其 `package.json` 的 `engines.node` 中声明支持的 Node
 
 如果没有全局 `vp`，Vite+ 不会下载包管理器。此时，模板选择的包管理器必须位于 `PATH` 上，否则 `vp create` 会报错并停止。
 
-## 选项
+## 选项 {#options}
 
 - `--directory <dir>` 将生成的项目写入指定的目标目录。只有内置模板和随附的 `@org` 模板支持该选项。与 `--transition` 配合使用时，它指定要更新的现有包，路径相对于当前目录。
 - `--keep-existing` 在已有文件的目录中生成项目，不替换任何现有文件。参见[已有目录](#existing-directories)。
@@ -152,11 +152,11 @@ npm 模板可以在其 `package.json` 的 `engines.node` 中声明支持的 Node
 向现有 monorepo 添加软件包时，不能使用 `--git` 和 `--no-git`。
 :::
 
+在现有 Git 仓库根目录下创建新项目（例如 monorepo 中的软件包），会保留该仓库的 Git 钩子。`vp create` 会在此处跳过钩子设置，并将模板中的 `"prepare": "vp config"` 脚本改为 `vp config --no-hooks`；monorepo 模板内的工作区包也会应用此更改。在仓库根目录，如果已有生效的钩子，`--no-hooks` 会进行相同的更改。可在仓库根目录设置钩子，或传入 `--git` 并省略 `--keep-existing`，为独立项目创建自己的仓库。
+
 创建完成后，使用 `vp hooks status`、`vp hooks disable` 和 `vp hooks enable` 管理调度器。请参见[提交钩子](/guide/commit-hooks)。
 
-<a id="dependency-build-scripts"></a>
-
-### 依赖构建脚本
+### Dependency build scripts
 
 出于安全考虑，pnpm、bun、yarn（Berry）和 npm（v12+）在你批准之前不会运行依赖的构建脚本（`install` / `postinstall`，例如 `better-sqlite3` 等原生构建）。当模板直接添加此类依赖时，`vp create` 会在安装后显示这些依赖，而不是让项目处于构建不完整的状态：
 
@@ -180,15 +180,14 @@ vp create vite:application --directory . --keep-existing
 
 - 已有文件保持不变。如果模板中存在相同路径的文件，`vp create` 会保留你的文件，并列出跳过的模板文件。
 - 编辑器配置遵循相同规则。已有的 `.vscode/settings.json` 会保留原内容和忽略规则，`vp create` 只添加缺少的编辑器文件。即使 `.gitignore` 排除了 `.vscode/`，Git 也能跟踪 `vp create` 新增的 VS Code 文件。
+- 已有的 Vite 配置会继续生效，无论文件扩展名是什么。如果存在 `vite.config.*`，`vp create` 会将模板配置保存在 Vite 不会加载的文件名下，例如 `vite.config.template.ts`。可以把需要的 `lint`、`fmt`、`run` 等设置复制到自己的配置，再删除该文件。`vp create` 添加的 `tsconfig` 文件、`package.json` 脚本和导入语句会引用你自己的配置。monorepo 模板中的每个软件包目录都遵循相同规则。
 - `vp create` 会将模板中缺少的模式追加到已有的 `.gitignore` 中，如果不存在该文件，则复制模板的 `.gitignore`。使用 `--keep-existing` 时，针对 `.env.example` 和 VS Code 设置的默认例外规则不会使子目录中原来被忽略的文件暴露出来。例如，Git 可以跟踪项目根目录中新建的 `.env.example`，同时继续忽略已有的 `api/.env.example`。
 - `vp fmt` 只处理 `vp create` 新增的文件。
-- 在现有 Git 仓库中，`vp create` 不会初始化新仓库。如果选择设置 Git，仍会为 `node_modules` 和 `.env` 文件添加默认忽略规则。由于 Vite+ 钩子会接管 `.git/hooks` 中的钩子，非交互式运行时只有传入 `--hooks` 才会设置提交前钩子。如果不设置钩子，`"prepare": "vp config"` 等生命周期脚本在安装依赖时也不会更改钩子。
+- 在已有的 Git 仓库中，`vp create` 不会初始化新仓库。选择 Git 设置时，仍会为 `node_modules` 和 `.env` 文件添加默认忽略规则。非交互模式下，只有带 `--hooks` 才会设置 pre-commit 钩子，因为 Vite+ 钩子会接替 `.git/hooks` 中的钩子。项目根目录已有 Vite 配置时，`vp create` 会跳过添加 `staged` 块的钩子设置。未设置钩子时，`vp create` 会将模板中的 `"prepare": "vp config"` 脚本改为 `vp config --no-hooks`，这样首次及后续安装依赖时都不会更改钩子。
 
 已经有 `package.json`、锁文件或 `pnpm-workspace.yaml` 的目录属于现有 JavaScript 项目，请改为在其中运行 [`vp migrate`](/guide/migrate)。`--keep-existing` 支持在现有 monorepo 之外使用内置模板和随附的 `@org` 模板，但不包括根包或工作区包依赖 ESLint、Prettier 或 tsup 的模板。
 
-<a id="template-options"></a>
-
-## 模板选项
+## Template Options
 
 请将 `vp create` 的选项放在 `--` 之前，所选模板的选项放在其后。例如，`--template` 属于 `create-vite`，不属于 `vp create`。省略分隔符会导致 `unexpected argument '--template'` 错误。
 
@@ -202,7 +201,7 @@ vp create vite -- --template react-ts
 npm create vite-plus@latest -- vite -- --template react-ts
 ```
 
-## 示例
+## 示例 {#examples}
 
 ```bash
 # Interactive mode
@@ -230,11 +229,11 @@ vp create gitlab:group/repo
 vp create https://gitlab.com/group/subgroup/repo
 ```
 
-## 代码生成器
+## 代码生成器 {#code-generators}
 
 单体仓库通常需要搭建它们自己的构建模块：UI 组件、服务，或遵循团队约定的内部包。Vite+ 通过由 [Bingo](https://www.create.bingo/) 模板驱动的生成器包来支持这一点。
 
-### 搭建生成器
+### 搭建生成器 {#scaffold-a-generator}
 
 在 Vite+ 单体仓库中运行：
 
@@ -251,7 +250,7 @@ vp create vite:generator
 
 如果单体仓库中存在名为 `generators` 或 `tools` 的父目录，新包默认会放在其中。
 
-### 注册
+### 注册 {#registration}
 
 本地生成器在单体仓库的 `vite.config.ts` 中的 [`create.templates`](/config/create#create-templates) 里声明。这是唯一的事实来源：只有已注册的模板才会出现在 `vp create` 选择器中。
 
@@ -277,9 +276,7 @@ export default defineConfig({
 
 重复运行是幂等的（不会出现重复条目），现有的 `create.defaultTemplate` 会被保留。你也可以手动添加条目，例如注册一个不是这样脚手架生成出来的模板。`template` 值可以是生成器工作区的包名，也可以是指向它的相对 `./path`。
 
-<a id="run-a-generator"></a>
-
-### 运行生成器
+### Run a generator
 
 在单体仓库中运行 `vp create` 并从模板列表中选择生成器，或者直接传入它的 `name` 条目：
 
@@ -298,7 +295,7 @@ vp create component -- --name @your-org/button
 
 生成器运行后，创建的包会经过常规的单体仓库集成流程：工作区注册、依赖安装和格式化。
 
-### 自定义生成器
+### 自定义生成器 {#customize-a-generator}
 
 编辑 `src/template.ts` 以定义选项和要生成的文件：
 
@@ -434,11 +431,11 @@ vp create @your-org/generator --transition
 
 如果已安装的生成器有多个 `bin` 条目且没有一个与包同名，`vp create` 也会停止，因为它无法判断哪个条目会运行生成器。请将依赖更新到支持 `--transition` 的版本。通过 `vp create vite:generator` 创建的生成器只有一个 `bin`。
 
-## 组织模板
+## 组织模板 {#organization-templates}
 
 组织可以通过发布一个 `@org/create` 包，在单个 npm scope 下提供一组精选模板；该包的 `package.json` 中包含 `createConfig.templates` 清单。发布后，`vp create @org` 会打开一个交互式选择器，让你从这些模板中挑选。
 
-### 从组织中选择
+### 从组织中选择 {#pick-from-an-org}
 
 ```bash
 # 打开一个针对 @your-org/create 清单的交互式选择器
@@ -459,7 +456,7 @@ vp create
 
 私有注册表可自动工作：Vite+ 会读取项目根目录和 `~/` 下的 `.npmrc` 文件，遵循 `@your-org:registry=...` 的 scope 映射以及 `//host/:_authToken=...` 凭据。
 
-### 编写 `@org/create`
+### 编写 `@org/create` {#authoring-orgcreate}
 
 常见有两种布局。请选择最符合该组织模板数量和发布节奏的一种。
 
@@ -488,7 +485,7 @@ vp create
 
 可选地，你也可以提供一个 `bin` 脚本，这样 `npm create @org`（旧路径）对非 Vite+ 用户仍然可用。`vp create @org` 会直接读取清单，而不会运行 `bin`。
 
-### 清单 schema
+### 清单 schema {#manifest-schema}
 
 清单位于 `@org/create` 的 `package.json` 中的 `createConfig.templates`：
 
@@ -530,11 +527,11 @@ vp create
 
 无效的清单会直接报错，而不会静默回退——已发布清单的维护者应该能看到出错的字段，例如：`@your-org/create: createConfig.templates[2].template must be a non-empty string`。
 
-### 打包式子目录模板
+### 打包式子目录模板 {#bundled-subdirectory-templates}
 
 相对 `./...` 路径会相对于外层 `@org/create` 包根目录解析——**不是**用户的 cwd。引用的目录会按原样复制到目标项目中（不进行模板引擎处理）；唯一的例外是少量以下划线开头的脚手架文件（`_gitignore`、`_npmrc`、`_yarnrc.yml`）会重命名为对应的点文件。超出包根目录的路径会被拒绝。
 
-### 将该组织设为仓库默认值
+### 将该组织设为仓库默认值 {#make-the-org-the-default-in-a-repo}
 
 将以下内容提交到项目根目录的 `vite.config.ts` 中：
 
@@ -550,7 +547,7 @@ export default defineConfig({
 
 选择器始终会在末尾附加一个 **Vite+ 内置模板** 条目，因此 `vite:monorepo` / `vite:application` / `vite:library` / `vite:generator` 仍然可以从选择器中访问——选中它会进入标准的内置流程。对于脚本和 CI，显式指定符（`vp create vite:library`）会绕过已配置的默认值。
 
-### 非交互式检查
+### 非交互式检查 {#non-interactive-inspection}
 
 `vp create @org --no-interactive` 会打印清单表并以 1 退出：
 
@@ -572,7 +569,7 @@ export default defineConfig({
   vp create vite:application --no-interactive
 ```
 
-### 发布清单
+### 发布清单 {#publishing-checklist}
 
 1. 如果还没有，就创建 `@org/create`（带 scope 的 npm 包）。
 2. 在 `package.json` 中添加一个 `createConfig.templates` 数组。（将模板打包到 `./templates/...` 下，或指向外部包。）

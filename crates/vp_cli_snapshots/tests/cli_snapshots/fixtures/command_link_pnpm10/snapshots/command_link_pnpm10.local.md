@@ -1,25 +1,8 @@
 # command_link_pnpm10
 
-## `vp link -h`
-
-应显示帮助信息
-
-```
-为本地开发链接软件包
-
-用法：vp link [PACKAGE|DIR] [ARGS]...
-
-参数：
-  [PACKAGE|DIR]  要链接的软件包名称或目录
-  [ARGS]...      要传递给软件包管理器的参数
-
-选项：
-  -h, --help  打印帮助信息
-```
-
 ## `vp install`
 
-安装初始依赖
+install initial dependencies
 
 ```
 
@@ -31,7 +14,7 @@ Done in <duration> using pnpm <version>
 
 ## `vpt mkdir -p ../test-lib-pnpm`
 
-创建测试库
+create test library
 
 ```
 ```
@@ -44,7 +27,7 @@ Done in <duration> using pnpm <version>
 
 ## `vp link ../test-lib-pnpm`
 
-应链接本地目录
+should link local directory
 
 ```
 Packages: -1
@@ -86,7 +69,7 @@ importers:
 
 ## `vp ln ../test-lib-pnpm`
 
-应支持使用 ln 别名
+should work with ln alias
 
 ```
 Lockfile is up to date, resolution step is skipped
@@ -123,7 +106,7 @@ importers:
 
 ## `vp unlink ../test-lib-pnpm`
 
-应该解除该软件包的链接
+should unlink the package
 
 ```
 Nothing to unlink
@@ -132,7 +115,7 @@ Nothing to unlink
 ## `vp unlink testnpm2`
 
 ```
-没有可取消链接的内容
+Nothing to unlink
 ```
 
 ## `vpt print-file package.json pnpm-lock.yaml`

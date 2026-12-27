@@ -329,7 +329,7 @@ For oxlint and oxfmt, pre-spawn banners or build-time patching can follow the sa
 
 ### Phase 3.5: Rebrand tsdown Output
 
-tsdown is bundled via `@voidzero-dev/vite-plus-core`. Its build script (`packages/core/build.ts`) bundles tsdown's dist files via rolldown.
+tsdown 捆绑在 `vite-plus` 中。构建脚本（`packages/cli/build/bundle-tsdown.ts`）通过 rolldown 打包 tsdown 的 dist 文件。
 
 #### 3.5.1 Approach: Build-time patching of bundled build chunk
 
@@ -451,7 +451,7 @@ These are internal identifiers, API references, or project name references:
 
 ### Phase 2.5: tsdown Branding
 
-1. Add `brandTsdown()` in `packages/core/build.ts` after `bundleTsdown()`
+1. 在 `packages/cli/build/bundle-tsdown.ts` 中的 `bundleTsdown()` 之后添加 `brandTsdown()`
 2. Patch `dist/tsdown/build-*.js` with string replacement: `"tsdown <your-file>"` → `"vp pack <your-file>"`
 3. Update snap tests
 

@@ -88,6 +88,8 @@ CommonJS resolution, JSX defaults, or supported decorator syntax. The acceptance
 claim is complete replacement of the **preload integration surface**, not identical
 output for every program accepted by tsx.
 
+[通配导入](./vpx-script-execution.md#glob-imports)是共享加载器的一部分，因此公开入口会像 `vpx` 一样展开 `import.meta.glob`。Node.js 自带的监视模式不会读取加载器的通配匹配报告，因此新增匹配文件时，只有 `vpx --watch` 会重新运行脚本。
+
 The first nonempty environment variable in this order selects one tsconfig for
 resolution and transforms:
 

@@ -2,11 +2,11 @@
 import { migrationPrompt, upgradePrompt } from '../.vitepress/theme/data/site-migration-prompts.ts';
 </script>
 
-# 迁移到 Vite+
+# 迁移到 Vite+ {#migrate-to-vite}
 
 `vp migrate` 帮助将现有项目迁移到 Vite+。
 
-## 概述
+## 概述 {#overview}
 
 此命令是将独立的 Vite、Vitest、Oxlint、Oxfmt、ESLint、Prettier、tsdown、tsup、tsx、oxnode 和 ts-node 设置整合到 Vite+ 的起点。
 
@@ -26,7 +26,7 @@ import { migrationPrompt, upgradePrompt } from '../.vitepress/theme/data/site-mi
    - **直接依赖。** 检查[保留的引用](./migrate-rules.md#what-is-never-rewritten)，例如 `declare module 'vitest'`、`vitest/package.json` 以及声明了 `@nuxt/test-utils` 的包中的 `vitest` 导入。若仍有这些引用，请[保留对 `vitest` 的直接依赖](./migrate-rules.md#when-vitest-is-directly-required)，版本与 Vite+ 内置的确切版本一致。
    - **Vitest 4 → 5 的手动步骤：** `vp migrate` 会添加 `clearMocks: false` 和 `perFile: true` 兼容设置（[存在例外](./vitest-v5.md#preserve-existing-behavior)），并重写简单的 `test.sequential` 和 `toThrow('')`，但即使还有必须修复的 `REVIEW` 项，默认仍会以 `0` 退出。即使无法访问网页 URL，也要在本地阅读 `REVIEW` 消息和 `node_modules/vite-plus/docs/guide/vitest-v5.md`。将自定义匹配器声明从 `Assertion<T>` 改为 `Assertion<R, T>`（`R` 为第一个参数，表示返回类型，`T` 为第二个参数，表示接收值的类型，例如 `R extends void | Promise<void> = void, T = unknown`），或在 `Matchers<R, T>` 上声明方法。泛型参数的**默认值必须匹配**，否则 TypeScript 会报告 `TS2428`。对于 Vitest 5，请将 `@testing-library/jest-dom` 升级到 `>=8.0.0`。如果 `tsc --noEmit` 仍在库的 `.d.ts` 文件中报告 `TS2428`/`TS2320`，请设置 `skipLibCheck: true`，并在 `.ts` 文件中使用 `@ts-expect-error` 探测用例检查匹配器类型，切勿在 `.d.ts` 中检查。在 `test.setupFiles` 列出的文件或每个使用 jest-dom 匹配器的测试文件中，通过 `import '@testing-library/jest-dom/vitest'` 注册这些匹配器。对所有 `resolves`/`rejects` 断言及包含这些断言的回调返回的 Promise，都要使用 await 等待或直接返回，确保测试或钩子会等待整条调用链（在 Vitest 5 中，未等待的断言会导致测试失败）。`forEach` 会忽略返回的 Promise，请使用 `for...of` 搭配 `await`，或使用 `await Promise.all(items.map(...))`。还要运行 `npm run typecheck` 和 `npm run test:cov`，仅靠 `vp test` 通过无法证明类型和覆盖率阈值仍然有效。
    - **从 Jest 迁移（[Jest 迁移指南](./migrate-jest.md)）：** `vp migrate` 只会针对 Jest 发出警告，不会修改 Jest 测试和软件包。将 `jest.config.*` 移入 `vite.config.ts` 的 `test` 中（把 `setupFiles` 和 `setupFilesAfterEnv` 合并到 `test.setupFiles`。映射 `moduleNameMapper` 条目时，共用路径使用 `resolve.alias`，SVG 替换等仅用于测试的模拟使用 `test.alias`。使用绝对路径，并通过 `^.*` 锚定扩展名正则表达式。设置 `test.environment: 'jsdom'`，再删除 `jest.config.*` 和 `vitest.config.*`，避免它们遮蔽 `vite.config.ts`）。将 `jest.*` 调用重写为 `vi`，从 `vite-plus/test` 导入测试 API，将 `tsconfig.json` 的 `types` 中的 `'jest'` 替换为 `'vite-plus/test/globals'`（如需直接使用未导入的 `vi`、`expect` 等全局变量，请设置 `test.globals: true`，也可以显式从 `vite-plus/test` 导入）。将初始化文件中的导入切换到 `@testing-library/jest-dom/vitest`（切勿使用 Jest 根入口）。将 `declare namespace jest` 中的自定义匹配器类型重新声明在 `declare module 'vite-plus/test'` 的 `interface Matchers<R extends void | Promise<void> = void | Promise<void>, T = unknown>` 上，并加上 `import 'vite-plus/test'`。同步匹配器返回 `R`，异步匹配器返回 `Promise<void>`。等 `npm test`（`vp test`）、`npm run typecheck` 和 `vp build` 通过后，再移除 `jest`、`ts-jest`/`babel-jest`、`@types/jest` 和 `jest-environment-*`。
-3. **配置：** 将 `eslint.config.*`、`.prettierrc*`、`.oxlintrc.json`、`.oxfmtrc.json`、`tsdown.config.*`、`tsup.config.*`、`jest.config.*` 和 `.lintstagedrc*` / `lint-staged.config.*` 移到 `vite.config.ts` 的 `lint`、`fmt`、`pack`、`test` 和 `staged` 中，然后删除独立配置文件。旧钩子配置请等验证通过后再删除，参见 [Git 钩子工具](#git-hook-tools)。Vite+ 不会读取 `.oxlintrc.json`、`.oxfmtrc.json`、`jest.config.*` 或独立的 lint-staged 配置。请将测试配置保留在 `vite.config.ts` 中。Vitest 会**优先**加载 `vitest.config.*`，然后才是 `vite.config.*`。只要 `vitest.config.*` 存在，就会忽略 `vite.config.ts` 中的 `test` 设置。
+3. **配置：**将 `eslint.config.*`、`.prettierrc*`、`.oxlintrc.json`、`.oxfmtrc.json`、`tsdown.config.*`、`tsup.config.*`、`jest.config.*` 和 `.lintstagedrc*` / `lint-staged.config.*` 中的设置迁入 `vite.config.ts` 的 `lint`、`fmt`、`pack`、`test` 和 `staged` 中，再删除独立配置文件。验证通过后再删除旧钩子配置，详见 [Git 钩子工具](#git-hook-tools)。Vite+ 不读取 `.oxlintrc.json`、`.oxfmtrc.json`、`oxlint.config.ts`、`oxfmt.config.ts`、`jest.config.*` 或独立的 lint-staged 配置。要保留 `oxlint.config.ts` 或 `oxfmt.config.ts`，请[在 `vite.config.ts` 中导入](./migrate-rules.md#oxlint-and-oxfmt-typescript-configs)。测试配置应保存在 `vite.config.ts` 中。Vitest 会在 `vite.config.*` **之前**加载 `vitest.config.*`，只要 `vitest.config.*` 存在，就会忽略 `vite.config.ts` 中的 `test` 设置。
    - **从 ESLint 迁移（[详情](#eslint)）：** Oxlint 默认的 `correctness` 类别报告**警告**（退出码 0），且不包含 `pedantic`/`restriction`/`nursery` 中的推荐规则（`no-fallthrough`、`no-prototype-builtins`、`typescript/no-empty-object-type`、JS 的 `no-undef`）。请检查 **`.js` 和 `.ts` 两类文件**实际生效的 ESLint 规则（例如使用 `eslint --print-config`），保留各规则的严重级别和作用范围（对于未经修改的推荐预设，顶层保留 JS 的 `'no-undef': 'error'`，仅在 TS 覆盖项中禁用与 TS 检查重复的 JS 规则），为类型感知规则设置 `options: { typeAware: true }`，并且**不要**在 TS 覆盖项中禁用核心规则 `no-unused-vars`、`no-array-constructor` 或 `no-unused-expressions`（Oxlint 将 `typescript/*` 作为这些规则的别名）。
    - **从 Prettier 迁移（[详情](#prettier)）：** 将选项复制到 `fmt` 中（或运行 `vp fmt --migrate=prettier`，然后在删除 Prettier 文件前验证 `fmt`）。若要匹配 Prettier 的默认值，请显式设置 `printWidth` 和 `sortPackageJson`（Oxfmt 默认为 `100` 和 `true`，Prettier 则为 `80` 和 `false`），并将 `.prettierignore` 中的条目移到 `fmt.ignorePatterns`。
    - **从 tsup 迁移（[详情](#tsup)）：** 将 `noExternal` 移到 `deps.alwaysBundle`，`external` 移到 `deps.neverBundle`。对于设置了 `"type": "module"` 的 `package.json`，如果导出路径指向 `.js`/`.d.ts`，请设置 `fixedExtension: false`，并更新 `tsconfig.json` 的 `include`。
@@ -44,9 +44,7 @@ import { migrationPrompt, upgradePrompt } from '../.vitepress/theme/data/site-mi
 5. **脚本：** 将 `vite` 改为 `vp dev`，`vite build` 改为 `vp build`，`vite preview` 改为 `vp preview`，`vitest` 改为 `vp test`，`eslint` 改为 `vp lint`（移除 `--cache` 等 ESLint 专属选项），`oxlint` 改为 `vp lint`，`prettier --write` 改为 `vp fmt`，`prettier --check` 改为 `vp fmt --check`，`oxfmt` 改为 `vp fmt`，`tsdown` / `tsup` 改为 `vp pack`，`tsx <file>` 改为 `vpx <file>`，`tsx watch <file>` 改为 `vpx --watch <file>`（切勿使用 `vpx watch` 或 `-w`），`node --import tsx` 改为 `node --import vite-plus/register`，`#!/usr/bin/env tsx` 改为 `#!/usr/bin/env vpx`，`lint-staged` 改为 `vp staged`，`prepare: "husky"` 改为 `"vp config"`（切勿将 `--replace-husky` 放入 `prepare`）。保留兼容的参数。
 6. **验证：** 搜索源文件、测试和脚本中是否仍有应迁移的 `'vitest'`、`'tsdown'`（包括子路径和动态 `import()`），或配置中的 `'vite'` 说明符（[应保留的情况](./migrate-rules.md#what-is-never-rewritten)除外。如果未启用 `vite-plus/prefer-vite-plus-imports`，`vp test` 仍会静默解析内置或被提升的 `vitest`）。还要搜索脚本、CI 工作流和钩子，检查是否仍有调用已移除工具的命令，例如 `npx eslint` 或 `pnpm exec tsdown`。然后运行 `vp install`、`vp check` 和 `vp test`。应用还要运行 `vp build`，库还要运行 `vp pack`。如果迁移了钩子，请再运行 `vp hooks status`、`vp staged` 和 `git hook run pre-commit`。
 
-<a id="usage"></a>
-
-## 用法
+## Usage
 
 ```bash
 vp migrate
@@ -60,7 +58,7 @@ npx --package=vite-plus vp migrate --no-interactive
 npx --package=vite-plus vp migrate --no-interactive --no-hooks --no-agent --no-editor
 ```
 
-## 目标路径
+## 目标路径 {#target-path}
 
 位置参数 `PATH` 是可选的。
 
@@ -73,13 +71,13 @@ vp migrate
 vp migrate my-app
 ```
 
-## 选项
+## 选项 {#options}
 
 - `--agent <name>` 会将代理指令写入项目。使用 `agents` 生成 `AGENTS.md`，也可以使用 `claude`、`gemini`、`copilot`、`cursor` 或 `jetbrains`。多个名称用逗号分隔。
 - `--no-agent` 跳过代理指令设置
 - `--editor <name>` 在项目中写入 `vscode`、`zed` 或 `jetbrains` 的编辑器配置文件
 - `--no-editor` 跳过编辑器配置设置
-- `--hooks` 设置预提交钩子
+- `--hooks` 会设置 pre-commit 钩子，也可以[接替 `.git/hooks` 中的现有钩子](#git-hook-tools)
 - `--no-hooks` 跳过钩子设置
 - `--no-interactive` 在无提示模式下运行迁移。
 - 如果迁移报告包含警告，`--strict` 会将成功时的退出码从 `0` 改为 `1`。命令会先打印报告并保留所有更改。
@@ -91,7 +89,7 @@ vp migrate my-app
 
 `--strict` 不会执行额外的检查。已是最新的项目可能跳过 Rolldown 兼容性检查，因此即使仍有对象形式的 `manualChunks`，再次运行也可能以 `0` 退出。请单独运行 `vp build` 验证结果。
 
-## 迁移流程
+## 迁移流程 {#migration-flow}
 
 `migrate` 命令旨在快速将现有项目迁移到 Vite+。以下是该命令执行的操作：
 
@@ -124,7 +122,7 @@ vp migrate my-app
 
 迁移会保留为 `vitest`、`@vitest/browser` 和 `@vitest/browser-preview` 的保留导入提供支持的依赖。如果工作区外的模板从根项目导入 `vitest`，根项目就会保留该依赖。迁移移除 `tsdown` 开发依赖时，仍会将 `tsdown` 导入重写为 `vite-plus/pack`。
 
-## 推荐工作流程
+## 推荐工作流程 {#recommended-workflow}
 
 运行迁移之前：
 
@@ -138,13 +136,13 @@ vp migrate my-app
 - 运行 `vp test`
 - 运行 `vp build`（如果您要构建库，则运行 `vp pack`）
 
-## 迁移提示
+## 迁移提示 {#migration-prompt}
 
 查看并复制此提示到你的 coding agent，以将现有项目迁移到 Vite+：
 
-<CopyPrompt :prompt="migrationPrompt" label="查看迁移提示" />
+<CopyPrompt :prompt="migrationPrompt" label="View Migration Prompt" />
 
-## 从 Vite+ 0.3 升级到 1.0
+## 从 Vite+ 0.3 升级到 1.0 {#upgrade-from-vite-03-to-10}
 
 Vite+ 1.0 包含 Vitest 5 的破坏性变更。请同时阅读 [Vite+ 兼容性指南](./vitest-v5.md)和[上游迁移指南](https://vitest.dev/guide/migration/)。
 
@@ -152,11 +150,11 @@ Vite+ 1.0 包含 Vitest 5 的破坏性变更。请同时阅读 [Vite+ 兼容性�
 
 在迁移识别出旧测试运行器之前，请保留项目原有的依赖和锁文件。先更新项目依赖可能导致迁移无法保留 v4 行为。请从工作区根目录使用以下任一方式。
 
-### 使用全局 CLI
+### 使用全局 CLI {#with-the-global-cli}
 
-将[全局 CLI](/guide/upgrade#global-vp)升级到目标 1.0 版本，然后运行 `vp migrate --no-interactive`。要使用预览版，请按照[预览安装说明](/guide/upgrade#global-vp-preview)操作。
+Upgrade the [global CLI](./upgrade.md#global-vp) to your target 1.0 release, then run `vp migrate --no-interactive`. For a preview, follow the [preview installation instructions](./upgrade.md#global-vp-preview).
 
-### 不使用全局 CLI
+### 不使用全局 CLI {#without-the-global-cli}
 
 使用满足 `^22.18.0 || ^24.11.0 || >=26.0.0` 的现有 Node.js 运行时。直接通过包管理器运行目标版本的迁移工具，无须先将它添加到项目中。以 `1.12.0` 版本为例：
 
@@ -196,7 +194,7 @@ npm exec -- vp build
 
 如果库项目使用 pack 命令，请用 `vp pack` 代替 `vp build`。也请运行已配置的浏览器、覆盖率和基准测试套件。
 
-### 审查升级
+### 审查升级 {#review-the-upgrade}
 
 对于现有 Vite+ 项目，请使用默认升级流程。如果还要重新执行项目设置，请添加 `--full`。解决阻塞项，并在提交前审查按文件列出的报告。有关各模式的范围，请参阅[升级与完整设置](./migrate-rules.md#upgrade-vs-full-setup)。
 
@@ -204,13 +202,13 @@ npm exec -- vp build
 
 对于库项目，在 `vp pack` 成功运行后，请审查生成的 [tsdown 兼容性设置](#tsdown)。采用新默认值前请先阅读链接的文档，并结合软件包使用方检查生成的导入和声明。
 
-### 复制升级提示
+### 复制升级提示 {#copy-prompt}
 
 查看并复制此提示到你的 coding agent，以升级现有的 Vite+ 0.3 项目：
 
-<CopyPrompt :prompt="upgradePrompt" label="查看升级提示" />
+<CopyPrompt :prompt="upgradePrompt" label="View Upgrade Prompt" />
 
-## 特定工具迁移
+## 特定工具迁移 {#tool-specific-migrations}
 
 ### Vitest
 
@@ -291,7 +289,7 @@ export default defineConfig({
 
 ### Prettier
 
-`vp migrate`（已有 Vite+ 项目使用 `vp migrate --full`）会完成整个 Prettier 迁移过程。它会运行 `vp fmt --migrate=prettier`，删除旧的 Prettier 配置文件（`.prettierrc*`、`prettier.config.*`），从 `devDependencies` 中移除 `prettier` 和 `prettier-plugin-*`（项目文件仍导入它们的情况除外），并将 `package.json` 中的 `prettier` 脚本重写为 `vp fmt`。如果不支持当前配置格式或已有自定义 `fmt` 块，则会保留 Prettier。迁移还会从转换后的代码检查配置中移除 `eslint-plugin-prettier` 和对应的 `prettier/prettier` 规则。如果项目仍使用 ESLint 且安装了该插件，也会保留 `prettier` 及其配置文件。
+`vp migrate`（现有 Vite+ 项目可用 `vp migrate --full`）会执行完整的 Prettier 迁移：运行 `vp fmt --migrate=prettier`，删除旧的 Prettier 配置文件（`.prettierrc*`、`prettier.config.*`），从 `devDependencies` 中移除 `prettier`、插件和可共享配置，除非[项目文件仍在使用它们](./migrate-rules.md#dependency-rules)，并将 `package.json` 中的 `prettier` 脚本重写为 `vp fmt`。配置格式不受支持或已有自定义 `fmt` 块时，会保留 Prettier。它还会从转换后的 lint 配置中移除 `eslint-plugin-prettier` 及其 `prettier/prettier` 规则。如果项目保留 ESLint 且已安装该插件，则也会保留 `prettier` 和对应配置文件。
 
 单独运行 `vp fmt --migrate=prettier` 只会转换 Prettier 配置，并将其合并到 `vite.config.ts` 的 `fmt` 块中（如果已有 `fmt` 块，则跳过转换）。请确认设置已合并到 `fmt` 中（如果跳过了转换，请手动合并），再删除旧的 Prettier 配置文件、移除 `prettier` 依赖并重写 `package.json` 脚本。
 
@@ -299,7 +297,7 @@ export default defineConfig({
 
 - **选项和默认值：** 将 Prettier 选项移入 `vite.config.ts` 中的 `fmt`，并删除独立的配置文件。Oxfmt 默认为 `printWidth: 100`（Prettier 为 `80`）和 `sortPackageJson: true`（Prettier 为 `false`），若要保留 Prettier 的默认值，请显式设置它们。
 - **忽略模式：** Oxfmt 默认从当前工作目录加载 `.prettierignore`（除非传入 `--ignore-path`），因此从子目录运行 `vp fmt` 时，建议将其中的条目复制到根目录 `vite.config.ts` 中的 `fmt.ignorePatterns` 并移除 `.prettierignore`。
-- **依赖和脚本：** 从 `devDependencies` 中移除 `prettier` 和 `prettier-plugin-*`。如果 `lint.jsPlugins` 包含 `eslint-plugin-prettier`，请一并移除该条目、`prettier/prettier` 规则和对应的包。将 `prettier --write` 改为 `vp fmt`，将 `prettier --check` 改为 `vp fmt --check`。
+- **依赖和脚本：**从 `devDependencies` 移除 `prettier`、其插件（例如 `prettier-plugin-tailwindcss` 和 `@prettier/plugin-xml`）及可共享配置（例如 `@acme/prettier-config`）。如果 `lint.jsPlugins` 包含 `eslint-plugin-prettier`，也请移除该条目、`prettier/prettier` 规则以及该软件包。将 `prettier --write` 重写为 `vp fmt`，将 `prettier --check` 重写为 `vp fmt --check`。
 
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite-plus';
@@ -427,15 +425,22 @@ export default defineConfig({
 
 当没有现有的钩子策略负责此工作流时，`vp migrate` 可以迁移受支持的 lint-staged 规则，并删除旧配置和依赖。如果保留了现有的钩子工具，请继续保留 lint-staged，直到您手动转换该钩子策略。有关详情，请参见[提交钩子指南](/guide/commit-hooks)和[Staged 配置参考](/config/staged)。
 
-<a id="git-hook-tools"></a>
-
-### Git 钩子工具
+### Git hook tools
 
 `vp migrate` 命令不会自动转换 Husky 设置。检测到 Husky 时，Vite+ 会保留其钩子、生命周期脚本、配置和依赖不变，并显示警告。您可以使用[提交钩子指南](/guide/commit-hooks)手动迁移项目。
 
 项目已有的 Vite+ 钩子也会保留。只有找不到现有钩子策略时，才会添加默认的暂存文件工作流。如果项目仍使用 Prettier 格式化，默认命令为 `vp check --fix --no-fmt`，避免提交时用 Oxfmt 重新格式化文件。如果脚本或 `vite.config.ts` 中的任务运行 `vp fmt`，或运行不带 `--no-fmt` 的 `vp check`，命令则仍为 `vp check --fix`。如果 `vite.config.ts` 已有自己的 `fmt` 或 `check` 设置，或迁移无法在不执行文件的情况下判断（例如文件导入了其他设置），也会保留该命令。
 
-如果您的项目当前使用 `lefthook`、`simple-git-hooks` 或 `yorkie`，`vp migrate` 会保留您现有的配置不变并显示警告。即使您选择在提示过程中设置钩子，或包含 `--hooks` 标志，也会如此。
+如果项目用了其他钩子工具，`vp migrate` 会保留现有配置并显示警告。即使你在交互提示中选择设置钩子，或直接传入 `--hooks`，也会如此。Vite+ 通过两种方式识别这些工具：
+
+- `package.json` 有名为 `lefthook`、`simple-git-hooks` 或 `yorkie` 的依赖或顶层字段。
+- 项目存在 `lefthook`、`pre-commit` 或 `prek` 的配置文件，例如 `lefthook.yml`、`.pre-commit-config.yaml` 或 `prek.toml`。对于 `pre-commit` 和 `prek`，Vite+ 只检查配置文件，不检查 `package.json`。
+
+Git 已在运行 `.git/hooks` 中的钩子时，例如你自己编写的钩子或 `git lfs install` 添加的钩子，`vp migrate` 同样会跳过钩子设置并发出警告。一旦 Vite+ 设置 `core.hooksPath`，Git 就会忽略该目录。要保留这些钩子，请将它们复制到 `.vite-hooks/`，再运行 `vp migrate --hooks`。Vite+ 使用 `sh` 运行钩子，忽略 shebang，因此如果脚本用其他语言编写，请从简短的 `sh` 钩子调用它，例如 `bash scripts/pre-commit.sh`。Vite+ 支持[这些钩子名称](/guide/commit-hooks#vp-hooks)。如果没有复制，`--hooks` 会接替原有钩子。
+
+如果 `.vite-hooks/` 中已经存在受支持名称的钩子，说明项目已经使用 Vite+ 钩子。这时，`vp migrate` 会忽略其他钩子工具的配置文件和 `.git/hooks` 中的钩子，但仍会检查 `package.json`。
+
+当现有钩子仍生效时，`vp migrate` 会保留它们运行的 `oxlint`、`oxfmt` 和 `vitest` 依赖，以及它们读取的 [Oxlint 和 Oxfmt 配置](/guide/migrate-rules#references-to-oxlint-and-oxfmt-configs)。其中包括各种目录里或通过 `--config` 选中的 lint-staged、nano-staged 配置中的命令，也包括钩子启动的本地脚本与 `package.json` 脚本中的命令。ESLint 等其他被替换的工具不会保留，但迁移报告会列出哪些钩子仍在运行它们。
 
 要手动从 Husky（或其他钩子工具）迁移，请按顺序执行以下步骤：
 
@@ -448,7 +453,7 @@ export default defineConfig({
 
 如果需要在此克隆中再次关闭钩子，请使用 `vp hooks disable`。关于 Vite+ 钩子完整配置的更多信息，参见[提交钩子](/guide/commit-hooks)。
 
-## 示例
+## 示例 {#examples}
 
 ```bash
 # 迁移当前项目

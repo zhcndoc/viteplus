@@ -1,18 +1,18 @@
-# 持续集成
+# 持续集成 {#continuous-integration}
 
 在 CI 中使用 `voidzero-dev/setup-vp` 安装 Vite+。[Cloudflare Workers Builds](#cloudflare-workers-builds) 已包含全局 `vp` CLI。
 
-## 概述
+## 概述 {#overview}
 
 [`voidzero-dev/setup-vp`](https://github.com/voidzero-dev/setup-vp) 为 GitHub Actions、GitLab CI/CD、Azure Pipelines 和 CircleCI 提供集成。四者都能安装 Vite+、选择项目的 Node.js 版本和安装项目依赖。GitHub Action、Azure Pipelines 模板和 CircleCI orb 还能自动缓存包管理器数据。GitLab CI/CD 使用作业原生的缓存配置。GitLab CI/CD 和 CircleCI 需要 Node.js 来启动设置运行时。
 
-## setup-vp 版本管理
+## setup-vp 版本管理 {#setup-vp-versioning}
 
 在每个示例中，将 `<setup-vp-version>` 设置为 [`setup-vp` 发布页面](https://github.com/voidzero-dev/setup-vp/releases)中的确切版本。也可以改用 commit SHA。不要使用 `v1` 标签。`v1` 标签不再接收更新。
 
 运行 `vp migrate`，即可将 GitHub Actions 工作流和 `.github` 下的复合操作中确切的 `voidzero-dev/setup-vp@v1` 引用替换为与你的 Vite+ 版本对应的最新已知确切发布版本。现有的确切版本和 commit SHA 将保持不变。
 
-## 安装期间使用的 Node.js
+## 安装期间使用的 Node.js {#nodejs-during-installation}
 
 Vite+ 安装器默认使用仓库 [`.node-version`](https://github.com/voidzero-dev/vite-plus/blob/main/.node-version) 中固定的 Node.js 版本。每个 Vite+ 版本都会在构建时嵌入该版本。依赖升级工作流会持续更新这个固定版本。对于支持 [`VP_SETUP_NODE_VERSION`](/guide/global-cli#vp-setup-node-version) 的版本，`setup-vp` 也可以在安装期间使用项目声明的版本。如果该版本同时满足全局 CLI 和固定版本 `pnpm` 的要求，就无需再次下载 Node.js。
 
@@ -155,7 +155,29 @@ Cloudflare 会在构建前自动安装依赖。若要改用 [`vp install`](/guid
 vp install --frozen-lockfile && vp run build
 ```
 
-## 自动更新版本
+## 使用上游 Vite 测试 {#testing-with-upstream-vite}
+
+[vite-ecosystem-ci](https://github.com/vitejs/vite-ecosystem-ci) 等项目通过替换下游仓库中的 `vite` 来测试尚未发布的 Vite 版本。要让 Vite+ 项目使用上游 Vite，请在项目中声明 `vite` 并覆盖所有 `vite` 依赖项。以 pnpm 为例：
+
+```yaml [pnpm-workspace.yaml]
+overrides:
+  vite: 8.4.6
+```
+
+然后为启动 Vite 的命令设置 `VP_USE_PROJECT_VITE=1`：
+
+```bash
+vp install
+VP_USE_PROJECT_VITE=1 vp build
+vp test run
+vp pack
+```
+
+`vp dev`、`vp build` 和 `vp preview` 会运行替代版本的 CLI。覆盖必须作用于 `vite-plus` 内的 `vite` 依赖，这样插件与 Vite+ 才能共用同一个 Vite 包。这三个命令会拒绝不完整的覆盖。`vp pack` 和 `vp test` 不检查这一点：此时 `vp pack` 使用 Vite+ 的 Rolldown，而 `vp test` 可以使用任一 Vite。Bun 不会将覆盖应用到这个依赖。
+
+`vp pack` 不需要设置变量。它会以替代版本中提供的 Rolldown 运行捆绑的 tsdown，因此 `pack.plugins` 接受从 `vite` 导入的内置插件。替代版本必须为 Vite 8 或更新版本，因为更早的版本不依赖 Rolldown。当捆绑的 tsdown 不支持对应 Rolldown 版本时，会发出包含版本号的警告。使用 `--fail-on-warn` 或 `pack.failOnWarn` 时，`vp pack` 会因此失败。此类安装的输出仅用于测试，请勿发布。
+
+## 自动更新版本 {#automatic-version-updates}
 
 Dependabot 和 Renovate 可以更新 GitHub Actions 工作流中的确切版本。
 
@@ -182,11 +204,11 @@ Dependabot 每周检查 `.github/workflows` 中的 `uses:` 条目。
 
 这些设置只适用于 GitHub Actions 工作流。对于 GitLab CI/CD、Azure Pipelines 和 CircleCI，请同时更新两个版本值。
 
-## 简化现有工作流
+## 简化现有工作流 {#simplifying-existing-workflows}
 
 如果你正在迁移现有的 GitHub Actions 工作流，可以用单个 `setup-vp` 步骤替换大量的 Node、包管理器和缓存设置。
 
-#### 之前：
+#### 之前： {#before}
 
 ```yaml [.github/workflows/ci.yml]
 - uses: pnpm/action-setup@v6
@@ -203,7 +225,7 @@ Dependabot 每周检查 `.github/workflows` 中的 `uses:` 条目。
 - run: pnpm test
 ```
 
-#### 之后：
+#### 之后： {#after}
 
 ```yaml [.github/workflows/ci.yml]
 - uses: voidzero-dev/setup-vp@<setup-vp-version>

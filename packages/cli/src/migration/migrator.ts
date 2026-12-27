@@ -1,6 +1,7 @@
 export * from './migrator/shared.ts';
 export * from './migrator/eslint.ts';
 export * from './migrator/prettier.ts';
+export * from './migrator/prettier-usage.ts';
 export * from './migrator/tsup.ts';
 export * from './migrator/native-preview.ts';
 export * from './migrator/tsx.ts';
@@ -22,6 +23,7 @@ export * from './migrator/vite-plus-bootstrap.ts';
 export * from './migrator/package-json.ts';
 export * from './migrator/vite-config.ts';
 export * from './migrator/esbuild-minify.ts';
+export * from './migrator/oxc-config.ts';
 export * from './migrator/oxlint-config.ts';
 export * from './migrator/oxc-config-cleanup.ts';
 export * from './migrator/git-hooks.ts';

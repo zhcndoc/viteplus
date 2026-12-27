@@ -1,5 +1,7 @@
 # RFC: `vp env` - Unified JavaScript Environment Management
 
+<a id="summary"></a>
+
 ## 摘要
 
 This RFC defines system-wide, IDE-safe Node.js and package-manager management through a shim-based architecture. The environment contains one Node.js runtime and one selected package manager; npm, pnpm, Yarn, and Bun remain independently callable families.
@@ -22,7 +24,11 @@ Package-manager resolution priority is explicit override, `VP_PACKAGE_MANAGER` o
 
 The JSON contracts for `current`, `list`, and `list-remote` are intentionally breaking. `current` exposes `node` and `package_manager` objects. Local and remote lists expose `node` plus a `package_managers` object keyed by family. Scoped calls omit unselected fields, and multi-registry remote listing emits no partial output on failure.
 
+<a id="motivation"></a>
+
 ## 动机
+
+<a id="current-pain-points"></a>
 
 ### 当前痛点
 
@@ -34,6 +40,8 @@ The JSON contracts for `current`, `list`, and `list-remote` are intentionally br
 
 4. **手动切换版本**：用户进入项目时必须记得执行 `nvm use` 或类似命令。
 
+<a id="proposed-solution"></a>
+
 ### 提议的解决方案
 
 [`VpDirs`](./directory-layout.md#category-mapping) 负责解析本 RFC 中使用的目录。配置 shell 时，请使用 `vp env setup` 打印的路径。
@@ -43,7 +51,11 @@ The JSON contracts for `current`, `list`, and `list-remote` are intentionally br
 - Unix 使用符号链接，Windows 使用跳板可执行文件，将调用分派给 `vp`。
 - CLI 通过 `vp_js_runtime` 解析并安装 Node.js。
 
+<a id="command-usage"></a>
+
 ## 命令用法
+
+<a id="setup-commands"></a>
 
 ### 设置命令
 
@@ -67,6 +79,8 @@ vp env on             # Enable managed mode (shims always use vite-plus Node.js)
 vp env off            # Enable system-first mode (shims prefer system Node.js)
 ```
 
+<a id="diagnostic-commands"></a>
+
 ### 诊断命令
 
 ```bash
@@ -85,6 +99,8 @@ vp env current --json
 # Print shell snippet for current session (fallback for special environments)
 vp env --print
 ```
+
+<a id="version-management-commands"></a>
 
 ### 版本管理命令
 
@@ -118,6 +134,8 @@ vp env list-remote
 vp env list-remote --lts     # Show only LTS versions
 vp env list-remote 20        # Show versions matching pattern
 ```
+
+<a id="session-version-override"></a>
 
 ### 会话版本覆盖
 
@@ -179,9 +197,11 @@ Invoke-Item $PROFILE
 **shell 函数包装器** 包含在 `vp env setup` 创建的 env 文件中：
 
 - `<CONFIG>/env`（POSIX - bash/zsh）：`vp()` 函数
-- `<CONFIG>/env.fish`（fish）：`function vp`
-- `<CONFIG>/env.ps1`（PowerShell）：`function vp`
+- `<CONFIG>/env.fish` (fish): `function vp`
+- `<CONFIG>/env.ps1` (PowerShell): `function vp`
 - `<BIN>/vp-use.cmd`（cmd.exe）：由于 cmd.exe 缺少 shell 函数，因此使用专用包装器
+
+<a id="nodejs-version-management"></a>
 
 ### Node.js 版本管理
 
@@ -199,6 +219,8 @@ vp env clean
 ```
 
 `vp env clean` 会保留 Node.js 和各包管理器的当前版本及配置的默认版本，并删除所有未使用版本的缓存副本。详情请参阅[清理命令](#clean-command)。
+
+<a id="global-package-commands"></a>
 
 ### 全局包命令
 
@@ -233,6 +255,8 @@ vp update -g              # 更新所有全局包
 vp update -g typescript   # 更新指定包
 ```
 
+<a id="daily-usage-after-setup"></a>
+
 ### 日常使用（设置后）
 
 ```bash
@@ -244,7 +268,11 @@ npx vitest        # Uses packageManager npm@<version> when explicitly configured
 
 包管理器 shim 仅在调用的命令与已配置的管理器或其生成的别名之一匹配时才使用 `packageManager`。例如，`packageManager: "npm@11.14.0"` 会让 `npm` 和 `npx` shims 运行 npm 11.14.0，而 `packageManager: "pnpm@10.19.0"` 不会把 `npm install` 变成 `pnpm install`；`npm` 会回退到已解析的 Node.js 运行时所提供的 npm。别名遵循包管理器下载布局：`npm`/`npx`、`pnpm`/`pnpx`、`yarn`/`yarnpkg` 和 `bun`/`bunx`。
 
+<a id="architecture-overview"></a>
+
 ## 架构概览。
+
+<a id="single-binary-multi-role-design"></a>
 
 ### 单二进制多角色设计
 
@@ -257,11 +285,15 @@ argv[0] = "npm"       → Shim mode: resolve version, exec npm
 argv[0] = "npx"       → Shim mode: resolve version, exec npx
 ```
 
+<a id="shim-dispatch-and-storage"></a>
+
 ### shim 的分派和存储
 
 例如，当 shell 在托管模式下运行 `node app.js` 时，在 Unix 上会找到 `<BIN>/node`，在 Windows 上会找到 `<BIN>/node.exe`。shim 将调用分派给 `vp`，由它[解析 Node.js 版本](#version-resolution-priority)，确保已安装运行时，并将 `app.js` 传给选中的二进制文件来运行它。
 
 [目录布局](./directory-layout.md#resolution-chain)同时支持分离式安装和单根目录安装。将 `VP_HOME` 设为绝对路径可选择单根目录。已有 `~/.vite-plus/current` 的安装也会保留单根目录。仅存在 `~/.vite-plus` 并不足以判定布局。
+
+<a id="configjson-format"></a>
 
 ### config.json 格式
 
@@ -276,6 +308,7 @@ argv[0] = "npx"       → Shim mode: resolve version, exec npx
   // Alternatively, use aliases:
   // "defaultNodeVersion": "lts"     // Always use latest LTS
   // "defaultNodeVersion": "latest"  // Always use latest (not recommended)
+  // "defaultNodeVersion": "system"  // Use the next node on PATH after the shims
 
   // Node.js mode: controls how all vp commands and shims resolve Node.js
   // Set via: vp env on (managed) or vp env off (system_first)
@@ -290,9 +323,13 @@ argv[0] = "npx"       → Shim mode: resolve version, exec npx
 }
 ```
 
+<a id="version-specification"></a>
+
 ## 版本规范
 
 本节文档说明了 `.node-version` 文件、`package.json` engines 和 CLI 命令支持的版本格式。
+
+<a id="supported-version-formats"></a>
 
 ### 支持的版本格式
 
@@ -311,6 +348,8 @@ vite-plus 支持以下版本规范格式，兼容 nvm、fnm 和 actions/setup-no
 
 当项目声明版本范围时，已安装且匹配的发行版优先于发行版索引中的更新版本。
 
+<a id="exact-versions"></a>
+
 ### 精确版本
 
 精确的三段式版本会直接使用，不需要网络解析：
@@ -321,6 +360,8 @@ v20.18.0     → 20.18.0 (v 前缀被去除)
 22.13.1      → 22.13.1
 ```
 
+<a id="partial-versions"></a>
+
 ### 部分版本
 
 部分版本（major 或 major.minor）会在运行时解析为最高匹配版本。LTS 版本优先于非 LTS 版本：
@@ -330,6 +371,8 @@ v20.18.0     → 20.18.0 (v 前缀被去除)
 20.18        → 20.18.3 (最高的 20.18.x)
 22           → 22.13.0 (最高的 22.x LTS)
 ```
+
+<a id="semver-ranges"></a>
 
 ### Semver 范围
 
@@ -342,6 +385,8 @@ v20.18.0     → 20.18.0 (v 前缀被去除)
 18 || 20     → 20.19.0 (任一范围内最高的 LTS)
 18.x         → 18.20.5 (最高的 18.x)
 ```
+
+<a id="lts-aliases"></a>
 
 ### LTS 别名
 
@@ -371,6 +416,8 @@ lts/-1       → 20.19.0 (第二高的 LTS，当最新版本是 22.x 时)
 lts/-2       → 18.20.5 (第三高的 LTS)
 ```
 
+<a id="lts-codename-reference"></a>
+
 ### LTS 代号参考
 
 | 代号 | 主版本号 | LTS 状态                   |
@@ -382,11 +429,9 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 
 新的 LTS 代号会根据 Node.js 发布计划动态添加。vite-plus 会从 nodejs.org 获取版本索引来解析代号，确保新 LTS 版本能够自动获得支持。
 
-<a id="version-resolution-priority"></a>
+### Version Resolution Priority
 
-### 版本解析优先级
-
-解析要使用的 Node.js 版本时，vite-plus 按顺序检查下列来源。从当前目录向上遍历至文件系统根目录，逐个目录检查第 2–5 项，优先采用首个包含其中任意一项的目录。仅在均未找到时才应用第 6–7 项。全局包命令跳过第 2–5 项：
+When resolving which Node.js version to use, vite-plus checks the following sources in order. 2–5 are checked in the current directory, walking up to the filesystem root; the first directory with any of them wins. 6–7 apply only when none is found. Global package commands skip 2–5:
 
 0. **`VP_NODE_VERSION` 环境变量** (会话覆盖，最高优先级)
    - 由 `vp env use` 通过 shell wrapper eval 设置
@@ -411,9 +456,12 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 
 6. **用户默认值**（`<CONFIG>/config.json`）
    - 通过 `vp env default <version>` 设置
+   - `system` 会选择 PATH 上位于 Shim 之后的下一个 `node`（见[默认值 `system`](#default-system)）
 
 7. **系统默认值**（最新 LTS）
    - 当找不到任何版本来源时作为回退
+
+<a id="nodejs-selection-for-npm-templates-in-vp-create"></a>
 
 ### `vp create` 中 npm 模板的 Node.js 版本选择
 
@@ -425,11 +473,13 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 
 执行 `vp env off npm` 后，PATH 中的系统 npm 优先于各 Node.js 发行版自带的 npm。无论新项目使用哪个包管理器，切换到选中的发行版后都会保留这一优先级。新建的 npm 项目会使用该系统 npm 的版本。
 
-第 0 到第 5 个来源代表会话或项目的选择，因此 `vp create` 会保留这些选择。在现有 monorepo 中，或者找不到、无法下载或无法启动匹配的发行版时，也会保留解析出的版本。如果包管理器选中的模板版本没有可用的 Node.js 发行版，`vp create` 会将原始版本说明符传给 `vp dlx`。对于未指定版本的模板，npm 此时可以选择支持已解析 Node.js 版本的旧版模板。
+来源 0 至 5 对应会话或项目的选择，因此 `vp create` 会保留它们。同时会保留默认值 `system` 对应的系统 Node.js，以及现有 monorepo 中已解析的版本。找不到匹配的发行版、无法下载或无法启动时，也会保留该版本。如果软件包管理器所选版本没有可用发行版，`vp create` 会将原始版本说明符传给 `vp dlx`。模板没有指定版本时，npm 可以选择较早且支持已解析 Node.js 版本的模板。
 
 这一选择不会更改用户默认值，也不会将 Node.js 版本写入新项目。若项目未声明版本，摘要会建议使用 `vp env pin` 命令。执行 `vp env off npm` 后，如果没有上述系统 npm，新项目会使用安装它的 Node.js 发行版自带的 npm 版本，即使 `VP_PACKAGE_MANAGER` 指定了其他版本也是如此。使用 `--keep-existing` 时，目标中已有的版本文件可以决定使用哪个发行版。若无法下载该发行版，`vp create` 会声明使用 npm 但不指定版本，以便后续安装时接受当时的 npm。
 
 执行 `vp env off npm` 后，如果没有上述系统 npm，模板可能在 `devEngines.packageManager` 中声明一个排除了所选发行版自带 npm 的版本。如果最初解析出的发行版自带的 npm 满足条件，`vp create` 只会在选中的发行版上运行模板。之后由最初解析出的版本安装和格式化项目，摘要也不会建议固定版本。
+
+<a id="cache-behavior"></a>
 
 ### 缓存行为
 
@@ -442,6 +492,8 @@ lts/-2       → 18.20.5 (第三高的 LTS)
 
 - 精确版本锁定快速且可预测
 - LTS 别名会自动使用更新的补丁版本
+
+<a id="file-format-compatibility"></a>
 
 ### 文件格式兼容性
 
@@ -474,7 +526,11 @@ lts/iron
 
 有关已安装 Node.js 版本和版本索引的位置，请参阅[运行时目录结构](./js-runtime.md#runtime-directory-structure)。
 
+<a id="implementation-architecture"></a>
+
 ## 实现架构
+
+<a id="file-structure"></a>
 
 ### 文件结构
 
@@ -504,6 +560,8 @@ crates/vp_global_cli/
 │           ├── list.rs               # list subcommand implementation
 │           └── use.rs                # use subcommand implementation
 ```
+
+<a id="shim-dispatch-flow"></a>
 
 ### Shim 分发流程
 
@@ -537,7 +595,22 @@ JS 委托会保留 PATH 上已有目录的顺序。显式选择版本则会将�
 It prevents loops between multiple installations in system-first mode and is
 preserved through `vp env exec`.
 
+在 `VP_BYPASS` 模式下和采用[默认值 `system`](#default-system)时，托管 Shim 在 PATH 上可能排在其他版本管理器前面。没有选定版本的管理器会运行 PATH 上的下一个工具，也就是再次运行 Vite+ Shim。因此每个 Shim 都会在 `VP_BYPASS_HANDOFF` 中记录实际运行的系统工具，供下一个 Shim 读取：
+
+- 如果工具、参数或工作目录不同，说明已经运行了一个程序。Shim 会从头搜索 PATH，因为管理器可以为不同目录中的子进程选择版本。
+- 如果三者相同，说明版本管理器再次调用了 Shim，或者程序重新启动了自身。不能用进程 ID 区分两者，因为 `process.execve` 会保留 ID，而管理器可以启动新进程。也不能用文件区分，因为管理器的 Shim 可以是脚本、链接或副本。因此 Vite+ Shim 会使用 `--version` 和 `VP_SYSTEM_TOOL_QUERY` 运行该工具一次。如果管理器再次进入 Shim，它启动的 Shim 会打印固定答案，而第一个 Shim 随后会跳过该管理器。返回版本则说明是工具自身运行了。
+- 如果该工具已不在 PATH 上，且两个结果都指向相同的下一个工具，Shim 就不会进行这项检查。例如，Volta 在再次调用前会从 PATH 移除自己的目录。
+- Shim 发起查询时，管理器也可以运行其他命令，例如 `node -p process.version`。这时，被查询工具的 Shim 会跳过该管理器所在的目录。其他工具的 Shim 会搜索完整的 PATH，因为 `npm` 可能需要使用和它位于同目录的 `node`。查询期间任何 Shim 都不会再查询工具，避免查询无限循环。
+- 如果工具没有给出答案，Shim 只会在同一进程内跳过该目录。Shim 只查询 Node.js 和软件包管理器。全局包的二进制文件可以忽略 `--version` 并直接开始正常工作，所以它也适用相同规则。
+- 执行了 50 层嵌套的工具调用，且相邻两次间隔都不到 10 秒时，Shim 会报错并指出目录。在 `VP_BYPASS` 模式下，用户可以将此目录加入变量。这可以阻止每次调用都追加参数的管理器，或每次都为全局包的二进制文件启动新进程的管理器。
+
+此限制计算的是嵌套运行的层数。因此，一个没有选定版本且在每次调用中运行多个不同 `node` 命令的管理器，仍可以启动很多进程。Shim 无法阻止清空环境的管理器，因为记录会丢失。如果某个管理器用查询参数运行下一个 `node`，想从输出中选择版本，就会收到固定答案。这样一来，即使管理器确实会选择版本，Vite+ 也可能跳过它。
+
+<a id="design-decisions"></a>
+
 ## 设计决策
+
+<a id="_1-single-binary-with-argv0-detection"></a>
 
 ### 1. 使用单一二进制并通过 argv[0] 检测
 
@@ -550,6 +623,8 @@ preserved through `vp env exec`.
 - 所有工具行为保持一致
 - 已被验证的模式（fnm、volta 都在使用）
 
+<a id="_2-symlinks-for-shims-unix"></a>
+
 ### 2. 在 Unix 上为 Shims 使用符号链接
 
 **决策**：在 Unix 上所有 shims 都使用指向 vp 二进制的符号链接。
@@ -560,6 +635,8 @@ preserved through `vp env exec`.
 - Volta 已成功验证的模式
 - 单个二进制文件处理所有托管的 shim
 - 不会产生二进制堆积问题（符号链接只是文件系统指针）
+
+<a id="_3-trampoline-executables-for-windows"></a>
 
 ### 3. 在 Windows 上使用 Trampoline 可执行文件
 
@@ -572,6 +649,8 @@ preserved through `vp env exec`.
 - 单个 trampoline 二进制（约 100-150KB）按工具复制——无需 `.cmd` + shell 脚本配对
 - 通过 `SetConsoleCtrlHandler` 可干净地处理 Ctrl+C
 
+<a id="_4-execve-on-unix-spawn-on-windows"></a>
+
 ### 4. Unix 使用 execve，Windows 使用 spawn
 
 **决策**：在 Unix 上使用 `execve`（进程替换），在 Windows 上使用 `spawn`。
@@ -582,9 +661,13 @@ preserved through `vp env exec`.
 - Windows 不支持 `execve` 风格的进程替换
 - 在 Windows 上使用 `spawn` 并正确传递退出码是标准做法
 
+<a id="_5-keep-installed-tools-separate-from-disposable-caches"></a>
+
 ### 5. 将已安装的工具与可丢弃的缓存分开
 
 托管的运行时和包管理器位于 `<DATA>` 下，因此清空 `<CACHE>` 后仍可使用已安装的工具。请参阅[目录布局](./directory-layout.md#category-mapping)。
+
+<a id="_6-mtime-based-cache-invalidation"></a>
 
 ### 6. 基于 mtime 的缓存失效
 
@@ -597,7 +680,11 @@ preserved through `vp env exec`.
 - 内容变更会触发 mtime 更新
 - 简单且可靠。
 
+<a id="error-handling"></a>
+
 ## 错误处理
+
+<a id="no-version-file-found-default-fallback"></a>
 
 ### 未找到版本文件（默认回退）
 
@@ -620,8 +707,10 @@ v22.13.0  # 回退到最新 LTS
 3. `package.json#devEngines.runtime`
 4. `package.json#engines.node`
 5. `.nvmrc`
-6. **用户默认值**：通过 `vp env default <version>` 配置（存储在 `<CONFIG>/config.json` 中）
+6. **用户默认值**：用 `vp env default <version>` 配置（保存在 `<CONFIG>/config.json` 中）；设置 `system` 时使用系统 Node.js
 7. **系统默认值**：最新 LTS 版本
+
+<a id="installation-failure"></a>
 
 ### 安装失败
 
@@ -632,6 +721,8 @@ vp: 请检查你的网络连接，然后重试
 vp: 或设置 VP_BYPASS=1 以使用系统 Node
 ```
 
+<a id="tool-not-found"></a>
+
 ### 未找到工具
 
 ```bash
@@ -640,19 +731,29 @@ vp: 在 Node 14.0.0 安装中未找到工具 'npx'
 vp: npx 在 Node 5.2.0+ 中可用
 ```
 
+<a id="path-misconfiguration"></a>
+
 ### PATH 配置错误
 
 运行 `vp env doctor`，检查 shell 能找到哪些二进制文件。在托管模式下，shim 目录应位于系统工具之前。在系统优先模式下，后备目录应位于系统工具之后。
 
+<a id="user-experience"></a>
+
 ## 用户体验
+
+<a id="first-time-setup-via-install-script"></a>
 
 ### 通过安装脚本进行首次设置
 
 [安装程序](./directory-layout.md#installers)负责设置全局启动器。[shell 配置](../crates/vp_global_cli/src/commands/env/setup.rs)将环境脚本写入 `<CONFIG>`，并根据所选模式放置 shim。即使 `<BIN>` 位于 `<DATA>` 之外，脚本也会使用解析出的路径。
 
+<a id="manual-setup"></a>
+
 ### 手动设置
 
 运行 `vp env setup` 并按照为你的 shell 提供的说明操作。更改配置后，运行 `vp env setup --refresh` 重新生成脚本和 shim。重启终端和 IDE，然后运行 `vp env doctor` 验证结果。
+
+<a id="doctor-output"></a>
 
 ### Doctor 输出
 
@@ -715,13 +816,17 @@ Configuration
 
 如果 shell 找不到 `vp` 或托管的 shim，请检查配置文件是否加载了为该 shell 生成的脚本。请参阅[排查 PATH 问题](#troubleshooting-path-issues)。
 
+<a id="shell-configuration-reference"></a>
+
 ## Shell 配置参考
 
 本节记录用于 PATH 设置和故障排查的 shell 配置文件行为。
 
+<a id="zsh-configuration-files"></a>
+
 ### Zsh 配置文件
 
-| 文件         | 加载时机                                                             | 使用场景                     |
+| 文件                              | 加载时机                                                    | 使用场景                         |
 | ----------- | ------------------------------------------------------------------------ | ---------------------------------- |
 | `.zshenv`    | **始终** - 每个 zsh 实例（登录、交互式、脚本、子 shell）            | PATH 和环境变量              |
 | `.zprofile`  | 仅登录 shell                                                        | 登录时初始化                 |
@@ -746,9 +851,11 @@ Configuration
 - 对所有 zsh 实例都会加载，包括 IDE 启动的进程
 - 即使是非交互式脚本和子 shell 也会加载
 
+<a id="bash-configuration-files"></a>
+
 ### Bash 配置文件
 
-| 文件            | 加载时机                     | 使用场景                                        |
+| 文件                              | 加载时机                                                    | 使用场景                         |
 | --------------- | ---------------------------- | ----------------------------------------------- |
 | `.bash_profile` | 仅登录 shell                | macOS Terminal、SSH 会话                        |
 | `.bash_login`   | 仅登录 shell（回退）         | 当 `.bash_profile` 不存在时使用                  |
@@ -772,6 +879,8 @@ Configuration
 - 登录 shell 中**不会自动**加载 `.bashrc` - 必须由配置文件手动 source
 - 标准模式：`.bash_profile` 应包含 `source ~/.bashrc`
 
+<a id="fish-configuration-files"></a>
+
 ### Fish 配置文件
 
 Fish shell 的配置模型比 bash/zsh 更简单。
@@ -791,6 +900,8 @@ Fish shell 的配置模型比 bash/zsh 更简单。
 
 Fish 使用 `source` 加载生成的 `<CONFIG>/env.fish` 脚本。
 
+<a id="when-configuration-files-may-not-load"></a>
+
 ### 配置文件可能不会加载的情况
 
 | 场景                     | Zsh 行为        | Bash 行为                         | Fish 行为            |
@@ -802,34 +913,36 @@ Fish 使用 `source` 加载生成的 `<CONFIG>/env.fish` 脚本。
 | macOS Terminal.app      | 所有登录文件    | `.bash_profile` → `.bashrc`      | 加载 `config.fish`   |
 | Linux 终端模拟器        | `.zshrc`        | 仅 `.bashrc`                      | 加载 `config.fish`   |
 
+<a id="ide-integration-challenges"></a>
+
 ### IDE 集成挑战
 
 GUI 启动的 IDE（VS Code、Cursor、JetBrains）在 PATH 继承方面有特殊问题：
 
-**macOS：**
+**macOS:**
 
 - GUI 应用继承自 `launchd` 的环境，而不是 shell rc 文件
 - IDE 终端可能会启动登录或非登录 shell（取决于 IDE 设置）
 - 解决方案：zsh 使用 `.zshenv`；bash 需要同时配置 `.bash_profile` 和 `.bashrc`
 
-**Linux：**
+**Linux:**
 
 - GUI 应用继承自显示管理器会话
 - `~/.profile` 往往会被显示管理器（GDM、SDDM 等）source
 - 非登录终端只读取 `.bashrc`
 
-**Windows：**
+**Windows:**
 
 - PATH 是系统/用户环境变量
 - 没有 shell rc 文件的复杂性
+
+<a id="install-script-shell-configuration"></a>
 
 ### 安装脚本的 Shell 配置
 
 生成的脚本会配置两个 shim 目录以及用于 `vp env use` 的 shell 包装器。各 shell 的具体说明见[设置](../docs/guide/env.md#setup)。
 
-<a id="troubleshooting-path-issues"></a>
-
-### PATH 问题排查
+### Troubleshooting PATH Issues
 
 **症状：安装后找不到 `vp`**
 
@@ -878,6 +991,8 @@ GUI 启动的 IDE（VS Code、Cursor、JetBrains）在 PATH 继承方面有特�
 
 注意：Fish 脚本（`#!/usr/bin/env fish`）总是会加载 `config.fish`，因此不适用此问题。
 
+<a id="default-version-command"></a>
+
 ### 默认版本命令
 
 ```bash
@@ -894,11 +1009,32 @@ $ vp env default 22.13.0
 $ vp env default lts
 ✓ Default Node.js version set to lts (currently 22.13.0)
 
+# Use the system Node.js in directories without a project version
+$ vp env default system
+✓ Default Node.js version set to system (currently 22.13.0)
+
 # When no default is configured
 $ vp env default
 No default version configured. Using latest LTS (22.13.0).
   Run 'vp env default <version>' to set a default.
 ```
+
+<a id="default-system"></a>
+
+#### 默认值 `system`
+
+用户可能已有系统 Node.js，只希望在明确声明版本的项目中使用托管版本。`vp env default system` 无需新增模式即可实现：Shim 仍在 PATH 最前面，只有解析的最后一步会改变。此默认值只适用于托管模式，因为系统优先模式已经会通过 PATH 查找，在声明了版本的项目中也一样。
+
+- **`node` Shim**：携带 `VP_BYPASS_HANDOFF` 记录，运行 PATH 上 Vite+ 之外的下一个 `node`。子进程的 PATH 保持原样，因此如果某进程在固定了版本的项目中再启动一个 `node`，会用托管版本。如果 PATH 没有其他 `node`，则使用最新 LTS。
+- **npm Shim 和 `vp` 命令**：需要持有可执行文件的路径。如果 PATH 上找到的文件同目录没有 Node.js 头文件，Vite+ 会通过 `-p process.execPath` 和 `VP_SYSTEM_TOOL_QUERY` 查询该文件，因为它可能是一个会为每个目录选择不同文件的版本管理器。如果管理器再次调用 Shim，Vite+ 就会跳过它，并查询 PATH 上的下一个 `node`。管理器失败时会报错。
+- **子进程的 PATH**：软件包管理器或任务启动的脚本沿用父进程的 Node.js。由于 Shim 排在系统 Node.js 前面，Unix 上会把 `<CACHE>/system-node` 中只包含 `node` 链接的目录排在首位。系统 Node.js 所在目录可能包含无关工具。Windows 对链接有限制，因此在该平台会直接把系统 Node.js 的目录放在首位，其全局软件包也会在脚本环境中排在 Shim 之前。`vp env print` 会打印同一个目录，因此 npm 和其他工具仍然通过 Shim 运行。
+- **忽略的版本**：无效的项目版本不会选出任何版本，例如 `devEngines.runtime` 中使用 `lts/*`，且 `onFail` 设为 `warn`。为了保持工具原有输出，Shim 至多每小时报告一次。`vp` 命令每次都会报告。
+- **`node_modules`**：已安装包的 `engines.node` 是该包支持的范围。项目版本查找从包含 `node_modules` 的目录开始。
+- **无 `package.json` 的目录**：在这类目录中，`vp dlx` 等包管理命令使用 CLI 的托管 Node.js 以及其他默认设置。默认值 `system` 也适用于这些命令，因为它无需托管版本。
+- **没有托管版本**：全局软件包和全局 CLI 的 JavaScript 需要托管版本，因此使用最新 LTS。
+- **`VP_ENV_FORBIDDEN=1`**：Shim 会报错且不查找 PATH，所以默认值 `system` 不适用。`vp env default` 只检查 PATH 上的第一个 `node`。如果找到的是 Shim，命令会建议使用 `vp env off node`。
+
+<a id="nodejs-mode-commands"></a>
 
 ### Node.js 模式命令
 
@@ -937,6 +1073,8 @@ Node.js 管理已是 managed。
 - 已经安装好 Node.js 的容器镜像
 - 使用其他工具管理 Node.js 的用户（mise、nvm、fnm 等）
 - 通过对比系统 Node.js 与 managed Node.js 来调试版本相关问题
+
+<a id="which-command"></a>
 
 ### Which 命令
 
@@ -1011,9 +1149,13 @@ Package typescript may need to be reinstalled.
 Run 'vp install -g typescript' to reinstall.
 ```
 
+<a id="pin-command"></a>
+
 ## Pin 命令
 
-`vp env pin` 命令提供按目录固定 Node.js 版本的功能。写入目标遵循来自 [RFC: devEngines 支持](./dev-engines.md) 的兼容性优先规则：如果已存在 `.node-version`，就继续更新它；如果当前目录中的 `.nvmrc` 是生效的 Node.js 来源，也会更新该文件；否则会将固定版本写入 `package.json#devEngines.runtime`（缺少时会创建 `node` 条目并设置 `onFail: "download"`）；只有当目录没有 `package.json` 时，才会创建 `.node-version`。显式的 `--target node-version`、`--target nvmrc` 或 `--target dev-engines` 标志会覆盖默认选择。
+The `vp env pin` command provides per-directory Node.js version pinning. The write target follows the compatibility-first rule from [RFC: devEngines Support](./dev-engines.md): an existing `.node-version` keeps being updated, as does an existing `.nvmrc` when it is the effective Node source in the current directory; otherwise the pin is written to `package.json#devEngines.runtime` (creating the node entry with `onFail: "download"` when absent); `.node-version` is only created when the directory has no `package.json`. An explicit `--target node-version` / `--target nvmrc` / `--target dev-engines` flag overrides the selection.
+
+<a id="behavior"></a>
 
 ### 行为
 
@@ -1077,7 +1219,9 @@ $ vp env unpin
 ✓ 已从 /Users/user/projects/my-app 移除 .node-version
 ```
 
-`vp env unpin` 会从 `vp env pin` 原本会写入的同一来源中移除固定：如果存在 `.node-version` 就删除它；否则，如果当前目录中的 `.nvmrc` 是生效来源，就删除 `.nvmrc`；否则会从 `package.json#devEngines.runtime` 中移除 `node` 条目。
+`vp env unpin` removes the pin from the same source that `vp env pin` would write: it deletes `.node-version` when present, otherwise `.nvmrc` when it is the effective Node source in the current directory, otherwise it removes the node entry from `package.json#devEngines.runtime`.
+
+<a id="version-format-support"></a>
 
 ### 版本格式支持
 
@@ -1092,14 +1236,18 @@ $ vp env unpin
 
 两种写入目标都会获得相同的、已解析出的精确版本；devEngines 规范只允许在 `devEngines.runtime.version` 中使用 semver 范围语法，而精确版本也满足该要求。参见 [RFC: devEngines 支持](./dev-engines.md)。
 
+<a id="flags"></a>
+
 ### 标志
 
-| 标志                                   | 描述                                                                             |
+| 标志                 | 描述                         |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `--unpin`                              | 从其当前来源移除固定（`.node-version`、`.nvmrc` 或 `devEngines.runtime`）        |
 | `--no-install`                         | 跳过预下载已固定的版本                                                            |
 | `--force`                              | 无需确认即可覆盖现有固定                                                            |
 | `--target <node-version\|nvmrc\|dev-engines>` | 显式选择写入目标（覆盖默认选择）                                           |
+
+<a id="pre-download-behavior"></a>
 
 ### 预下载行为
 
@@ -1111,6 +1259,8 @@ $ vp env pin 20.18.0 --no-install
   在 /Users/user/projects/my-app 中创建了 .node-version
   注意：该版本将在首次使用时下载。
 ```
+
+<a id="overwrite-confirmation"></a>
 
 ### 覆盖确认
 
@@ -1138,6 +1288,8 @@ $ vp env pin 22.13.0
 已固定到 22.13.0
 ```
 
+<a id="error-handling-1"></a>
+
 ### 错误处理
 
 ```bash
@@ -1157,21 +1309,19 @@ $ vp env pin lts
   请检查网络连接后重试
 ```
 
+<a id="global-package-management"></a>
+
 ## 全局包管理
 
 vite-plus 提供跨 Node 版本的全局包管理，通过 `vp install -g`、`vp remove -g` 和 `vp update -g` 实现。与 `npm install -g` 不同，后者会安装到特定 Node 版本的目录中，而 vite-plus 会独立管理全局包，使其在 Node.js 版本切换后仍然保留。
 
 注意：`npm install -g` 会透传给真实的 npm（与 Node 版本相关）。请使用 `vp install -g` 来管理 vite-plus 的全局包。
 
-<a id="how-it-works"></a>
-
-### 工作方式
+### How It Works
 
 全局包命令按[全局包指南](../docs/guide/package-management/global-packages.md)中列出的顺序解析 Node.js 和 npm。然后，[全局包安装器](../crates/vp_global_cli/src/commands/global/install.rs)会逐一检查请求的包。复用已有安装可以避免重新解析和解压依赖，以及再次运行生命周期脚本。
 
-<a id="installation-flow"></a>
-
-### 安装流程
+### Installation Flow
 
 1. 比较版本前先检查 npm 的全局设置。如果 `before`、`min-release-age` 或 `engine-strict` 生效，则始终运行 `npm install -g`。即使精确指定了版本，也可能无法通过这些检查。对于这些安装以及 npm 阻止了脚本执行的安装，均不设置 `registryInstall`。
 2. 将 `typescript@5.7.3` 这样的精确版本直接与已安装版本比较。对于裸包名、标签或范围，先查询目标版本。更新的发行版也可能满足同一范围。
@@ -1184,6 +1334,8 @@ vite-plus 提供跨 Node 版本的全局包管理，通过 `vp install -g`、`vp
 即使离线缓存中缺少原生绑定，npm 也可能报告成功。对于平台后缀匹配的直接可选依赖，例如 Apple 芯片上的 `@oxlint/binding-darwin-arm64`，Vite+ 会检查已安装依赖的 `package.json`。缺少其他平台的包不会阻止复用。该检查并不涵盖所有文件或传递依赖。
 
 本地路径和 tarball 始终执行安装，因为即使不提升版本号，其内容也可能改变。两个命令都接受 `--force`，用于跳过复用并重新解析传递依赖。现有的[二进制文件冲突规则](#binary-conflict-handling)仍然适用。
+
+<a id="package-configuration-file"></a>
 
 ### 包配置文件
 
@@ -1211,6 +1363,8 @@ vite-plus 提供跨 Node 版本的全局包管理，通过 `vp install -g`、`vp
 }
 ```
 
+<a id="binary-execution"></a>
+
 ### 二进制执行
 
 运行 `tsc` 时：
@@ -1220,6 +1374,8 @@ vite-plus 提供跨 Node 版本的全局包管理，通过 `vp install -g`、`vp
 3. 使用该 Node 版本的 bin 目录构造 PATH
 4. 设置 NODE_PATH 以包含共享包
 5. 运行当前生效的 TypeScript 安装中的 `tsc` 入口点
+
+<a id="installation-with-specific-nodejs-version"></a>
 
 ### 使用指定 Node.js 版本安装
 
@@ -1237,6 +1393,8 @@ vp install -g typescript eslint prettier
 ```
 
 `--node` 标志允许你指定安装时使用的 Node.js 版本。未提供时，则按[工作原理](#how-it-works)中所列的顺序处理。
+
+<a id="upgrade-and-uninstall"></a>
 
 ### 升级与卸载
 
@@ -1256,11 +1414,11 @@ vp remove -g typescript
 
 如果包来自目录、tarball、Git 或 URL，其元数据会以 `sourceSpec` 记录来源。`vp update -g` 和 `vp outdated -g` 会跳过这类包，因为注册表中同名的包可能与它无关。显式指定来源（例如 `vp update -g ./my-tool`）会重新安装该包。旧版 Vite+ 写入的元数据没有 `sourceSpec`：此时，从 `node_modules` 指向安装目录外部文件夹的链接仍可表明该包是从文件夹安装的，但通过 tarball、Git 或 URL 安装的包看起来与从注册表安装的包相同，会从注册表更新。
 
-<a id="binary-conflict-handling"></a>
-
-### 二进制冲突处理
+### Binary Conflict Handling
 
 当两个包提供相同的二进制名称时（例如 `eslint` 和 `eslint-v9` 都提供 `eslint` 二进制），vite-plus 采用 **Volta 风格的硬失败** 方式：
+
+<a id="conflict-detection"></a>
 
 #### 冲突检测
 
@@ -1288,6 +1446,8 @@ vp remove -g typescript
 }
 ```
 
+<a id="default-behavior-hard-fail"></a>
+
 #### 默认行为：硬失败
 
 当安装一个提供已被其他包拥有的二进制的包时，安装会**失败并给出清晰的错误**：
@@ -1307,6 +1467,8 @@ error: 可执行文件 'eslint' 已被 eslint 安装
 - 让冲突显式且可见
 - 需要用户有意采取操作来解决
 
+<a id="force-mode-auto-uninstall"></a>
+
 #### 强制模式：自动卸载
 
 `--force` 标志会在安装新包之前自动卸载冲突包：
@@ -1321,6 +1483,8 @@ $ vp install -g --force eslint-v9
 ```
 
 **重要**：`--force` 会完全移除冲突包（不仅仅是二进制）。这确保了没有孤立文件的干净状态。
+
+<a id="two-phase-uninstall"></a>
 
 #### 两阶段卸载
 
@@ -1344,6 +1508,8 @@ $ vp remove -g typescript
 已卸载 typescript
 ```
 
+<a id="deterministic-binary-resolution"></a>
+
 #### 确定性的二进制解析
 
 二进制执行使用按二进制划分的配置进行确定性查找：
@@ -1354,9 +1520,13 @@ $ vp remove -g typescript
 
 这消除了文件系统迭代顺序带来的非确定性行为。
 
+<a id="npm-global-install-guidance"></a>
+
 ### npm 全局安装指引
 
 当 npm shim 检测到 `npm install -g <packages>` 时，它会正常运行真实的 npm，但使用 `spawn+wait`（而不是 `exec`），以便在安装后执行检查。npm 成功完成后，它会检查已安装的二进制是否可从 `$PATH` 访问，并在不可访问时打印提示。
+
+<a id="why-this-is-needed"></a>
 
 #### 为什么需要这样
 
@@ -1386,6 +1556,8 @@ Create a link in <BIN>/ to make it available? [Y/n]
 - 打印：`Linked 'codex' to <BIN>/codex`
 - 打印相同的提示
 
+<a id="call-flow-normal-npm-install-react-unaffected"></a>
+
 #### 调用流程：普通 `npm install react` — 不受影响
 
 ```
@@ -1407,6 +1579,8 @@ Create a link in <BIN>/ to make it available? [Y/n]
 └───────────────────────────────────────────────────┘
 ```
 
+<a id="npm-uninstall--g-link-cleanup"></a>
+
 #### `npm uninstall -g` 链接清理
 
 检测到 `npm uninstall -g` 时，shim 使用 `spawn_tool()`（与安装时相同），以便在 npm 结束后保留控制权。在运行 npm 之前，它会从包的 `package.json`（将由 npm 删除）中收集二进制文件名。卸载成功后，它会从 `<BIN>/` 删除相应的符号链接。
@@ -1418,6 +1592,8 @@ Create a link in <BIN>/ to make it available? [Y/n]
 **`--prefix` 支持**：当 `npm install -g` 或 `npm uninstall -g` 传入 `--prefix <dir>` 时，shim 会使用该前缀进行 package.json 查找和 bin 目录解析，而不是运行 `npm config get prefix`。同时支持绝对路径和相对路径——相对路径（例如 `./custom`、`../foo`）会相对于当前工作目录解析。
 
 **Windows 本地路径支持**：`resolve_package_name()` 会将带驱动器字母的路径（`C:\...`）视为本地路径。
+
+<a id="design-decision-spawn-vs-exec"></a>
 
 #### 设计决策：spawn vs exec
 
@@ -1436,6 +1612,8 @@ Create a link in <BIN>/ to make it available? [Y/n]
 - 无需更改项目配置即可运行一次性命令
 - 需要显式版本控制的 CI/CD 脚本
 - 旧版 Windows `.cmd` 包装器（已弃用，改用 trampoline `.exe` shims）
+
+<a id="usage"></a>
 
 ### 使用方法
 
@@ -1465,12 +1643,16 @@ vp env exec --node 20 -- node --inspect app.js
 vp env exec python --version      # 失败：非 shim 工具需要 --node
 ```
 
+<a id="flags-1"></a>
+
 ### 标志
 
-| 标志               | 描述                                                                       |
+| 标志                 | 描述                         |
 | ------------------ | ----------------------------------------------------------------------------- |
 | `--node <version>` | 要使用的 Node.js 版本（对 shim 工具可选，对其他命令必需）                   |
 | `--npm <version>`  | 要使用的 npm 版本（尚未实现，使用内置 npm）                                 |
+
+<a id="shim-mode-behavior"></a>
 
 ### Shim 模式行为
 
@@ -1486,6 +1668,8 @@ vp env exec python --version      # 失败：非 shim 工具需要 --node
 
 A direct `vp env exec` starts a fresh tool selection, honoring the target directory and environment overrides. Shim wrappers instead inherit the parent's selections. Choosing a system-first package manager preserves an already selected Node runtime and the existing PATH order.
 
+<a id="explicit-version-mode-behavior"></a>
+
 ### 显式版本模式行为
 
 当提供 `--node` 时：
@@ -1496,6 +1680,8 @@ A direct `vp env exec` starts a fresh tool selection, honoring the target direct
    - 在系统优先模式下，系统 npm 仍优先于该版本内置的 npm，即使项目选择了其他包管理器也是如此。此时，PATH 中最前面是只包含指定 `node` 的目录，最后是该版本的 bin 目录。
    - `--npm` 和 `--package-manager npm@<version>` 优先于系统优先模式下的 npm。
 4. **Tool Tracking**: Records the supplied tools in `VP_PATH_INJECTED_TOOLS`, together with the new PATH
+
+<a id="examples"></a>
 
 ### 示例
 
@@ -1518,6 +1704,8 @@ vp env exec --node 20.18.0 node -e "console.log(process.version)"
 vp env exec --node 22 -- node --inspect-brk app.js
 ```
 
+<a id="use-in-scripts"></a>
+
 ### 在脚本中使用
 
 ```bash
@@ -1534,11 +1722,15 @@ done
 echo "所有测试都通过了！"
 ```
 
+<a id="list-command-local"></a>
+
 ## 列表命令（本地）
 
 `vp env list`（别名 `ls`）命令列出托管的 Node.js 和包管理器版本。即使同一版本来自多个注册表，也只会列出一次。更改注册表后，列出的版本可能无法离线使用。
 
 这份清单包含完整的 `.cache-v1` 安装和[已确认的 `.verified-v1` 安装](./package-manager-detection.md#when-vite-verifies-a-pin)。它不包含仅用于初始化的 pnpm 副本。下例假设项目选择了单独安装的 `pnpm@10.18.0`。
+
+<a id="usage-1"></a>
 
 ### 使用方法
 
@@ -1553,11 +1745,15 @@ Node.js
 - 当前版本所在行以蓝色高亮显示
 - `current` 和 `default` 标记以变暗文本显示
 
+<a id="flags-2"></a>
+
 ### 标志
 
-| 标志     | 描述    |
+| 标志                 | 描述                         |
 | -------- | -------------- |
-| `--json` | 以 JSON 输出 |
+| `--json`             | 以 JSON 输出                 |
+
+<a id="json-output"></a>
 
 ### JSON 输出
 
@@ -1578,6 +1774,8 @@ $ vp env list --json
 }
 ```
 
+<a id="empty-state"></a>
+
 ### 空状态
 
 ```bash
@@ -1586,9 +1784,13 @@ Node.js
   No versions installed.
 ```
 
+<a id="list-remote-command"></a>
+
 ## List-Remote 命令
 
 `vp env list-remote`（别名 `ls-remote`）命令列出来自所选注册表的 Node.js 和包管理器发行版。`installed` 标志使用与 `vp env list` 相同的清单。
+
+<a id="usage-2"></a>
 
 ### 使用方法
 
@@ -1612,6 +1814,8 @@ $ vp env list-remote --all
 $ vp env list-remote --sort desc
 ```
 
+<a id="flags-3"></a>
+
 ### 标志
 
 | 标志                 | 描述                         |
@@ -1620,6 +1824,8 @@ $ vp env list-remote --sort desc
 | `--all`              | 显示所有版本（不只是最近的） |
 | `--json`             | 以 JSON 输出                 |
 | `--sort <asc\|desc>` | 排序顺序（默认：asc）        |
+
+<a id="json-output-1"></a>
 
 ### JSON 输出
 
@@ -1634,19 +1840,22 @@ $ vp env list-remote pnpm 10.18.0 --json
 }
 ```
 
-<a id="clean-command"></a>
-
-## 清理命令
+## Clean Command
 
 `vp env clean` 命令会回收由受管理的运行时和包管理器下载内容所占用的空间。
+
+<a id="behavior-1"></a>
 
 ### 行为
 
 - Preserves the Node.js version currently resolved for the working directory.
-- Preserves the configured global default Node.js version, when one is set.
+- 已配置全局默认 Node.js 版本时，会保留该版本。默认值 `system` 不指定具体版本，因此命令会保留全局软件包和全局 CLI 的 JavaScript 所用的版本。
+- 默认值 `system` 已选中系统 Node.js 时，不会查找最新 LTS。
 - 删除其他托管的 Node.js 版本和废弃的下载。
 - 保留每个包管理器配置的默认版本，以及 `vp` 和它的 shim 选中的版本。这些版本可能不同。如果 Vite+ 无法解析这些版本，就跳过该包管理器。
 - 删除所有注册表和固定完整性值对应的未使用包管理器版本副本。每个删除的版本只计数一次。
+
+<a id="example"></a>
 
 ### 示例
 
@@ -1655,6 +1864,8 @@ $ vp env clean
 ✓ Removed 2 Node.js runtimes
 ✓ Removed 4 package manager installs
 ```
+
+<a id="current-command-json"></a>
 
 ## Current 命令（JSON）
 
@@ -1689,6 +1900,8 @@ $ vp env clean
 }
 ```
 
+<a id="environment-variables"></a>
+
 ## 环境变量
 
 | Variable                 | Description                                                                                     | Default |
@@ -1698,18 +1911,28 @@ $ vp env clean
 | `VP_LOG`                 | Log level: debug, info, warn, error                                                             | `warn`  |
 | `VP_DEBUG_SHIM`          | Enable extra shim diagnostics                                                                   | unset   |
 | `VP_BYPASS`              | PATH-style list of bin dirs to skip when finding system tools; set `=1` to bypass shim entirely | unset   |
+| `VP_BYPASS_HANDOFF` | **内部使用**：记录 Shim 上次运行的系统工具 | 未设置 |
+| `VP_SYSTEM_TOOL_QUERY` | **内部使用**：标记为查询 PATH 上某个工具的版本或可执行文件而发起的运行 | 未设置 |
 | `VP_PATH_INJECTED_TOOLS` | **Internal**: Records tools with real binary directories injected into PATH                     | unset   |
 | `VP_ENV_USE_EVAL_ENABLE` | **Internal**: Set by shell wrappers to signal that `vp env use` output will be eval'd           | unset   |
+
+<a id="unix-specific-considerations"></a>
 
 ## Unix 特定注意事项
 
 `<BIN>/node` 处托管的 Node.js shim 是一个指向 CLI 的符号链接。Unix 会将调用名称保留在 `argv[0]` 中，因此同一个二进制文件就能分派对 `node` 或 `npm` 的调用。[Unix 设置代码](../crates/vp_global_cli/src/commands/env/setup/unix.rs)使用解析出的安装路径。
 
+<a id="windows-specific-considerations"></a>
+
 ## Windows 特定注意事项
 
 Windows 使用[跳板可执行文件](./trampoline-exe-for-shims.md)。例如，`<BIN>/npm.exe` 从文件名识别工具，设置 `VP_SHIM_TOOL=npm` 并启动 `vp.exe`。即使 `<BIN>` 与 `<DATA>` 相互独立，跳板程序也能借助配套文件定位当前生效的 CLI。
 
+<a id="testing-strategy"></a>
+
 ## 测试策略
+
+<a id="unit-tests"></a>
 
 ### 单元测试
 
@@ -1718,11 +1941,15 @@ Windows 使用[跳板可执行文件](./trampoline-exe-for-shims.md)。例如，
 - PATH 操作
 - shim 模式加载
 
+<a id="integration-tests"></a>
+
 ### 集成测试
 
 - 带版本解析的 shim 分发
 - 并发安装处理
 - doctor 诊断输出
+
+<a id="snap-tests"></a>
 
 ### Snap 测试
 
@@ -1741,11 +1968,15 @@ env-doctor/
 └── snap.txt
 ```
 
+<a id="ci-matrix"></a>
+
 ### CI 矩阵
 
 - ubuntu-latest：完整集成测试
 - macos-latest：完整集成测试
 - windows-latest：带 trampoline `.exe` shim 验证的完整集成测试。
+
+<a id="security-considerations"></a>
 
 ## 安全考虑
 
@@ -1754,7 +1985,11 @@ env-doctor/
 3. **原子安装**：使用临时目录 + 重命名模式（已实现）
 4. **日志清理**：不要记录敏感的环境变量。
 
+<a id="implementation-plan"></a>
+
 ## 实现计划
+
+<a id="phase-1-core-infrastructure-p0"></a>
 
 ### 第一阶段：核心基础设施（P0）
 
@@ -1773,6 +2008,8 @@ env-doctor/
 13. Implement injected-tool tracking (`VP_PATH_INJECTED_TOOLS`)
 14. Implement `vp env exec --node <version>` command
 
+<a id="phase-2-full-tool-support-p1"></a>
+
 ### 第二阶段：完整工具支持（P1）
 
 1. 为 `npm`、`npx` 添加 shim
@@ -1790,6 +2027,8 @@ env-doctor/
 13. 实现 `--force` 标志，用于在冲突时自动卸载
 14. 实现带孤儿恢复的两阶段卸载
 
+<a id="phase-3-polish-p2"></a>
+
 ### 第三阶段：完善体验（P2）
 
 1. 实现 `vp env --print`，用于仅当前会话的环境
@@ -1797,6 +2036,8 @@ env-doctor/
 3. 改进错误消息
 4. 添加 IDE 特定的设置指南
 5. 文档
+
+<a id="phase-4-future-enhancements-p3"></a>
 
 ### 第四阶段：未来增强（P3）
 
@@ -1806,11 +2047,15 @@ env-doctor/
 
 这是一个新功能，不会影响现有功能。直接调用时，`vp` 二进制文件仍可正常工作。
 
+<a id="future-enhancements"></a>
+
 ## 未来增强
 
 1. **多运行时支持**：将 shim 架构扩展到其他运行时（Bun、Deno）
 2. **SQLite 缓存**：用 SQLite 替换 JSON 缓存，以便在大规模场景下获得更好性能
 3. **Shell 集成**：提供 shell hooks，用于在提示符中显示版本。
+
+<a id="design-decisions-summary"></a>
 
 ## 设计决策摘要
 
@@ -1821,6 +2066,8 @@ env-doctor/
 2. **Windows Shim 策略**：使用会设置 `VP_SHIM_TOOL` 并启动 `vp.exe` 的 Trampoline `.exe` 文件 - 避免出现“Terminate batch job?”提示，可在所有 shell 中工作。参见 [RFC：用于 Shim 的 Trampoline EXE](./trampoline-exe-for-shims.md)。
 
 3. **Cache Persistence**: Persist across upgrades - Better performance, with cache format versioning for compatibility.
+
+<a id="conclusion"></a>
 
 ## 结论
 

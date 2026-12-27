@@ -1,4 +1,8 @@
+<a id="rfc-global--c-flag-for-working-directory-switching"></a>
+
 # RFC：用于切换工作目录的全局 `-C` 标志
+
+<a id="summary"></a>
 
 ## 总结
 
@@ -9,7 +13,11 @@
 
 在常见流程中，用户无需输入 `-C`：在根目录直接运行 `vp dev` 时，会使用选择器或 `defaultPackage`；而在包目录内运行时，其行为与现在相同。`-C` 是底层明确且易于理解的形式。这些命令仍然是单数形式：`vp dev` 依然只会在一个目录中启动恰好一个 Vite 开发服务器。要同时在多个包中运行任务，仍然应使用 `vp run`（`-r`、`--filter`）。
 
+<a id="motivation"></a>
+
 ## 动机
+
+<a id="current-pain-points"></a>
 
 ### 当前痛点
 
@@ -64,6 +72,8 @@ vp 不会输出任何错误或指导信息，并且服务器会暴露整个仓�
 
 上述所有问题均可通过 `vite-plus@0.2.2` 重现：https://github.com/why-reproductions-are-required/vite-plus-monorepo-app-commands-repro。
 
+<a id="proposed-ux"></a>
+
 ## 提议的 UX
 
 以下示例中始终使用的工作区：
@@ -77,6 +87,8 @@ acme/
 ├── packages/ui       (library)
 └── packages/utils    (library)
 ```
+
+<a id="_1--c-run-any-vp-command-in-another-directory"></a>
 
 ### 1. `-C`：在其他目录中运行任意 vp 命令
 
@@ -116,6 +128,8 @@ $ vp -C packages/ui pack
 
 `vp dev apps/admin`（位置参数）保持不变：会设置 `root`，但不会设置 cwd，因此问题 1 中的陷阱在这种形式下仍然存在（见“决策”）。
 
+<a id="_2-vp-dev-at-the-workspace-root-interactive-terminal"></a>
+
 ### 2. 工作区根目录下的 `vp dev`（交互式终端）
 
 外观和按键绑定与 `vp run` 任务选择器相同，但列出的是包而不是任务：
@@ -150,7 +164,9 @@ $ vp dev
   ➜  网络：使用 --host 进行公开
 ```
 
-Escape 会清除搜索内容，Ctrl+C 会取消操作并以退出码 130 结束，且不会运行任何命令（与任务选择器一致）。根目录下的 `vp build`、`vp preview` 和 `vp pack` 的行为相同，分别显示 `选择要 build 的包` / `选择要 preview 的包` / `选择要 pack 的包`。
+Escape clears the search, Ctrl+C cancels with exit code 130 and runs nothing (matching the task picker). `vp build`, `vp preview`, and `vp pack` at the root look the same, with `Select a package to build` / `preview` / `pack`.
+
+<a id="_3-non-interactive-at-the-root-ci-piped-output-scripts"></a>
 
 ### 3. 根目录下的非交互模式（CI、管道输出、脚本）
 
@@ -172,6 +188,8 @@ $ vp build
 $ echo $?
 1
 ```
+
+<a id="_4-with-defaultpackage-configured"></a>
 
 ### 4. 配置了 `defaultPackage` 时
 
@@ -210,6 +228,8 @@ vp dev：正在使用 ./frontend（vite.config.ts 中的 defaultPackage）
 
 显式指定的 `-C` 仍具有优先级：`vp -C apps/admin dev` 会忽略 `defaultPackage`。
 
+<a id="_5-inside-a-sub-package-nothing-changes"></a>
+
 ### 5. 在子包内部：不发生任何变化
 
 ```
@@ -223,11 +243,15 @@ $ vp dev
 
 根目录以下不会显示选择器。
 
+<a id="command-syntax"></a>
+
 ## 命令语法
 
 ```
 vp [-C <dir>] <command> [args...]
 ```
+
+<a id="the--c-global-flag"></a>
 
 ### `-C <dir>` 全局标志
 
@@ -236,13 +260,19 @@ vp [-C <dir>] <command> [args...]
 - 名称遵循 pnpm：其全局 `-C <path>` 的文档描述为“就像 pnpm 是在 `<path>` 而不是当前工作目录中启动的一样运行”，这与该标志的语义完全一致。v1 中仅提供短格式（git 风格）；如果需要，之后可以兼容地添加 pnpm 的 `--dir` 长格式别名。
 - 由于它位于子命令之前，因此不会与 Vite 或 tsdown 当前或未来的标志冲突。子命令本身不增加任何标志。
 
+<a id="positionals-and-forwarded-args-unchanged"></a>
+
 ### 位置参数和转发参数：保持不变
 
 子命令之后的所有内容都会原样转发，与现在完全一致。`vp dev <path>` 保持上游 Vite 语义（位置参数 = `root` 选项），`vp pack` 的位置参数仍然是 tsdown 的入口，且相对选项值仍然基于进程 cwd（调用目录，或 `-C` 下的 `<dir>`）解析。任何地方都不会进行目录与入口之间的消歧。
 
 已否决的替代方案：将 app 命令的位置参数重新定义为“在那里运行”（会破坏 Vite CLI 的一致性；参见 Decisions）、强制使用 picker 的单命令标志，以及 `-F` 风格的名称过滤器（`-F` 在 `pack` 和 `run`/`exec` 中已有其他含义）。
 
+<a id="behavior"></a>
+
 ## 行为
+
+<a id="target-directory-resolution"></a>
 
 ### 目标目录解析
 
@@ -262,6 +292,8 @@ This feature protects exact bare invocations only. Commands such as `vp dev --ho
 
 “工作区根目录”是指当前目录中的包为工作区根包，由 `vt_workspace::find_workspace_root` 确定（该函数已在 `packages/cli/binding/src/cli/mod.rs` 的每次调用中执行）。
 
+<a id="equivalence-invariant"></a>
+
 ### 等价性不变量
 
 对于每个 vp 命令：
@@ -270,13 +302,17 @@ This feature protects exact bare invocations only. Commands such as `vp dev --ho
 vp -C <dir> <cmd> [args...]  ===  cd <dir> && vp <cmd> [args...]
 ```
 
-子进程的生成工作目录是 `<dir>`，因此配置查找、`.env` 加载、配置和插件中的 `process.cwd()` 读取，以及相对 CLI 参数的行为，都与用户执行 `cd` 后的效果一致。POSIX `PWD` 环境变量也会被刷新（入口点和重新定位到目标目录的交互式询问工具都会刷新），因此读取 `process.env.PWD` 的代码与 `cd` 形式保持一致。两个入口点都会在启动时通过修改自身进程的 cwd 来应用 `-C`，并且发生在任何参数规范化、选择器或命令逻辑运行之前，这与从 `<dir>` 启动没有区别：全局二进制在 `main` 中第一时间消费该选项（因此命令别名、无命令选择器，以及读取进程 cwd 的进程内辅助函数都涵盖在内），本地 `vp` 二进制也会在分发之前执行相同操作。
+工具的当前工作目录为 `<dir>`，因此配置查找、`.env` 加载、配置和插件读取 `process.cwd()`，以及 CLI 相对路径参数都与用户执行 `cd` 后一致。POSIX 的 `PWD` 环境变量也会刷新（两个入口以及交互选择后重定向的工具都会处理），因此读取 `process.env.PWD` 与 `cd` 形式的结果一致。两个入口都在启动时切换自身进程的工作目录来应用 `-C`，先于参数规范化、选择器和命令逻辑，这与直接从 `<dir>` 启动完全一致。全局二进制文件在 `main` 开始时就消费这个标志（因此命令别名、无命令选择器以及读取进程工作目录的进程内辅助函数都能覆盖），项目本地的 `vp` 可执行文件也在分派前执行相同操作。
 
 全局二进制文件也会从 `<dir>` 解析本地安装的 `vite-plus`，与 `cd` 的行为完全一致；通过包自带的 `vp` 可执行文件运行时，要执行的 CLI 已经选定，因此此时这一约定假定每个工作区只使用一个 Vite+ 版本（受支持的 monorepo 模型）。`vp run` 对任务脚本也遵守这一约定：无论是否带有 `-C <dir>`，任务内置命令都会在 `<dir>` 或任务目录解析出的 `vite-plus` 中运行，即使 pnpm 为使用其他对等依赖版本的包单独安装了一个实例也是如此。随后两种写法都会在子进程 `vp` 中运行命令，因此任务 `PATH` 中的全局 CLI 也会为 `<dir>` 选择 Node.js 运行时。例外是从根目录选择目标的不带参数的应用命令，下文会介绍。隐式 `-C` 形式（选择器、自动选择、`defaultPackage`）通过全局二进制文件获得相同的解析结果。它先选择目标，再选择本地安装的 `vite-plus`、托管的 Node.js 运行时和工具路径，然后按 `vp -C <dir> <cmd>` 的方式运行命令。通过包自带的 `vp` 可执行文件时，所选工具会获得目标的当前工作目录和 `PWD`，但仍在先前选定的 CLI 和运行时中运行，即使是 `vp run` 为 `"dev": "vp dev"` 这样的根脚本启动该可执行文件也是如此。
+
+<a id="entry-points-and-version-assumption"></a>
 
 ### 入口点和版本假设
 
 - 全局二进制文件和本地可执行文件都会解析 `-C`。两者都通过 `crates/vp_app_target` 实现选择器和 `defaultPackage`。对于没有 `-C` 的无参数应用命令，全局二进制文件自行选择目标，并在委托时设置 `VP_EXPLICIT_CHDIR=1`，本地 CLI 就不会再次选择。运行包自带的 `vp` 可执行文件时，例如从根目录的 `"dev": "vp dev"` 脚本运行时，由本地 CLI 的 NAPI 绑定（`execute_direct_subcommand`）选择目标。
+
+<a id="picker-contents"></a>
 
 ### 选择器内容
 
@@ -311,6 +347,8 @@ Member-package signals are used only for ranking and single-member auto-select. 
 - A library whose `vite.config.*` exists only for Vitest or lint settings ranks as likely runnable for `dev`/`build`/`preview`. A refinement could demote configs whose only top-level keys are tool blocks, via the same static extraction; deferred until it bites in practice.
 - Static extraction cannot see values that a plugin adds. If no other root intent signal exists, a bare command starts package selection. The workspace-root fallback row keeps the root selectable.
 
+<a id="defaultpackage-config"></a>
+
 ### `defaultPackage` 配置
 
 ```ts
@@ -328,23 +366,33 @@ export default defineConfig({
 - 只有显式声明的 `defaultPackage` 才会改变行为。已声明但不是静态值的配置（例如 `process.env.DIR`）会报错；无法分析的配置，或通过展开运算符隐藏字段的配置，会被视为未声明该键，并继续使用选择器或当前目录解析，因此特殊配置永远不会破坏无关的裸调用。
 - 仅在调用根目录处读取（工作区根目录、独立包根目录，或不存在 `package.json` 祖先目录的目录）。在工作区根目录以下，当前目录已经确定了目标，因此成员包自身的配置不会重定向目标。
 
+<a id="decisions"></a>
+
 ## 决策
+
+<a id="vite-cli-parity-preserved--c-carries-the-cd-semantics"></a>
 
 ### 保持 Vite CLI 的兼容性；由 `-C` 承载 `cd` 语义
 
-核心矛盾在于：`vite <path>` 的行为（位置参数仅设置 `root`，不改变 cwd）与 `cd <path> && vp dev` 的行为无法在同一个位置参数上同时成立。早期草案重新定义了位置参数的用途，并接受了与上游 CLI 永久偏离的结果。本 RFC 保持位置参数与 Vite 兼容，并将 `cd` 语义放到一个新的、名称明确的通道中。因此不会改变任何现有含义，`pack` 不需要目录与入口之间的启发式判断，而且这一原语可以泛化到所有 vp 命令，而不只是四个命令。
+The core tension: parity with `vite <path>` (positional sets `root` only, cwd untouched) and parity with `cd <path> && vp dev` cannot both hold on the same positional. An earlier draft repurposed the positional and accepted a permanent divergence from the upstream CLI. This RFC keeps the positional Vite-compatible and puts the `cd` semantics on a new, explicitly named channel instead. Nothing existing changes meaning, pack needs no directory-vs-entry heuristic, and the primitive generalizes to every vp command instead of four.
 
 所接受的代价是：传递目录时存在两种语义不同的方式。缓解措施是：用户很少需要手动输入这两种方式（裸用 `vp dev` 加选择器，或使用 `defaultPackage`，已经覆盖了常见流程），并且所有提示、错误和文档都只介绍 `-C`。
 
-具体机制：不采用 CLI 进程中的 `process.chdir()`，因为这会产生全局变更，并泄漏到所有共享该进程的内容中。vp 是一个启动器：NAPI 绑定始终将工具作为一个全新的子进程启动（`packages/cli/binding/src/cli/execution.rs`），因此可以自由设置子进程的启动 cwd，而无需修改上游。
+实现机制：项目本地应用命令在启动器进程中运行工具。NAPI 绑定会返回工具入口点和工作目录（`packages/cli/binding/src/cli/execution.rs`），而 `packages/cli/src/bin.ts` 会调用 `process.chdir()` 再导入入口点。调用之后启动器不再执行自己的命令逻辑，因此新工作目录只影响工具。Worker 不能更改自己的工作目录，因此绑定会在那里以指定目录启动子进程。两种形式都无需上游改动。
+
+<a id="root-only-interactivity"></a>
 
 ### 仅在根目录进行交互
 
 在根目录以下，cwd 已经能够标识项目，因此提示用户只会造成干扰。在根目录中，命令目前存在歧义，并且可能静默地执行错误；这正是提示有价值的地方。与裸用 `vp run` 时的信息性列表不同，在非交互模式下，应用命令会以 1 退出，因为构建或服务于错误目录的后果比直接明确失败更糟糕。
 
+<a id="elicitation-scope"></a>
+
 ### 询问范围
 
 `-C` 是全局选项，可用于每个命令。询问行为（选择器、`defaultPackage`、根目录错误）仅适用于单目标应用命令，因为只有这些命令在根目录下存在歧义。树范围命令（`test`、`lint`、`fmt`、`check`）在此处表示“整个仓库”，这正是它们所需的行为。工作区状态命令（`install`、`add`、`outdated` 等）以根目录作为其自然工作目录。编排器（`run`、`exec`）拥有自己的选择模型，仍然是跨多个包运行单个任务的方式。未来的命令只有在其操作对象是某个包目录时，才会加入询问集合。
+
+<a id="implementation-architecture"></a>
 
 ## 实现架构
 
@@ -353,15 +401,19 @@ No upstream Vite or tsdown changes are required.
 - `crates/vp_global_cli/src/main.rs` / `cli.rs`: parse the global `-C <dir>`, resolve the local install from `<dir>`, and delegate with `<dir>` as the effective cwd. Preserve an explicit-target marker for the local CLI.
 - `packages/cli/src/bin.ts`: parse `-C` for direct local invocations and pass the explicit-target marker to the binding.
 - `crates/vp_app_target`：对不带任何参数的命令应用相应的解析顺序。全局 CLI（`crates/vp_global_cli/src/commands/delegate.rs`）和绑定（`packages/cli/binding/src/cli/mod.rs`）会调用它，在存在 `-C` 或子命令参数时跳过目标选择。
-- `packages/cli/binding/src/cli/execution.rs`: spawn the child with cwd set to the target directory.
+- `packages/cli/binding/src/cli/execution.rs`：向启动器返回工具的入口点和目标目录，或以该工作目录启动子进程。
 - Picker: reuse `vt_select` and `vt_workspace`, both already dependencies via the `vt` crates.
 - `defaultPackage`: extend the `VitePlusConfigLoader` static extraction the same way `run` config is loaded, and add `defaultPackage?: string` to `packages/cli/src/define-config.ts`.
 - `packages/cli/src/pack-bin.ts` needs no change: positional handling is untouched and `-C` never reaches it.
 - Docs: a `-C` entry in the global CLI docs, `docs/guide/monorepo.md` "App Commands", and a `docs/config/` page for the new key.
 
+<a id="compatibility"></a>
+
 ## 兼容性
 
 The behavior change applies to an exact bare app command at a workspace root. A root intent signal makes the command run in place. Otherwise, Vite+ shows the picker or a clear non-interactive error. The workspace root is the last fallback target. Use `vp -C . <command>` or `defaultPackage: '.'` to select it directly.
+
+<a id="snap-tests"></a>
 
 ## Snap 测试
 
@@ -378,6 +430,8 @@ Snapshot cases cover:
 
 如果选择器最终接近 `vt_select`，交互式选择器将按照 `vt` 仓库的风格（`task_select` 测试夹具）通过 pty 快照覆盖；否则将通过 tmux 驱动的交互式运行进行手动验证。
 
+<a id="open-questions"></a>
+
 ## 待解决问题
 
 1. Does ranking plus search suffice, or is filtering of lower-ranked packages ever wanted?
@@ -385,6 +439,8 @@ Snapshot cases cover:
 3. Should `vp test` join the elicitation set? Probably not: Vitest already has first-class `projects` semantics at the root (`-C` works with it regardless).
 4. Exact non-interactive gate: the `vp run` picker's TTY check plus the `CI` check used by the global command picker?
 5. Resolved during review: any subcommand argument bypasses target selection. Vite+ does not add positional-path guidance.
+
+<a id="appendix-naming-survey-for-defaultpackage"></a>
 
 ## 附录：`defaultPackage` 命名调研
 
